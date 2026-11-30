@@ -5,7 +5,6 @@
 
 import datetime
 import importlib.util
-import io
 import json
 import os
 from pathlib import Path
@@ -173,18 +172,54 @@ def test_usage_limit_keeps_legacy_file_still_written(
     assert legacy.exists()
 
 
-def test_main_runs_a_pass_per_burst_of_lines(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_main_runs_a_single_pass(monkeypatch: pytest.MonkeyPatch) -> None:
     """
-    arrange: rsyslog sends three lines, the second one shortly after the first.
+    arrange: a maintenance pass that succeeds.
     act: run the program.
-    assert: a maintenance pass runs for the first and third lines only.
+    assert: exactly one pass runs and the exit code is 0.
     """
     passes: list[datetime.datetime] = []
     monkeypatch.setattr(maintenance, "run_once", passes.append)
     monkeypatch.setattr(maintenance.syslog, "openlog", lambda *_: None)
-    monkeypatch.setattr(maintenance.sys, "stdin", io.StringIO("tick\ntick\ntick\n"))
-    monkeypatch.setattr(maintenance.time, "monotonic", iter([100, 100, 101, 106, 106]).__next__)
 
-    maintenance.main()
+    assert maintenance.main() == 0
+    assert len(passes) == 1
 
-    assert len(passes) == 2
+
+def test_main_reports_failed_pass(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """
+    arrange: a maintenance pass that fails with an OS error.
+    act: run the program.
+    assert: the exit code is 1 and the error is written to stderr.
+    """
+
+    def fail(_: datetime.datetime) -> None:
+        raise PermissionError("denied")
+
+    monkeypatch.setattr(maintenance, "run_once", fail)
+    monkeypatch.setattr(maintenance.syslog, "openlog", lambda *_: None)
+    monkeypatch.setattr(maintenance.syslog, "syslog", lambda *_: None)
+
+    assert maintenance.main() == 1
+    assert "denied" in capsys.readouterr().err
+
+
+def test_vanishing_file_is_tolerated(directory: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """
+    arrange: a finished file that disappears between listing and inspection.
+    act: run a maintenance pass.
+    assert: the pass completes without error.
+    """
+    path = _write(directory, 11, "a\n")
+    original = Path.stat
+
+    def stat(self: Path, *args, **kwargs):  # type: ignore[no-untyped-def]
+        if self == path:
+            raise FileNotFoundError(str(self))
+        return original(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "stat", stat)
+
+    maintenance.run_once(NOW)

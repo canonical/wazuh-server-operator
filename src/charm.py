@@ -487,6 +487,19 @@ class WazuhServerCharm(CharmBaseWithState):
                     "threshold": 10,
                     "tcp": {"port": wazuh.API_PORT},
                 },
+                # Used as a periodic job: the failures are only reported, never acted upon.
+                "rsyslog-ingest-maintenance": {
+                    "override": "replace",
+                    "level": "ready",
+                    "period": "30s",
+                    "timeout": "20s",
+                    "threshold": 1000,
+                    "exec": {
+                        "command": wazuh.INGEST_MAINTENANCE_COMMAND,
+                        "user": wazuh.RSYSLOG_USER,
+                        "group": wazuh.WAZUH_GROUP,
+                    },
+                },
             },
         }
 

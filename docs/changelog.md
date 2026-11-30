@@ -11,8 +11,8 @@ Each revision is versioned by the date of the revision.
 - Stop the raw rsyslog ingest file (`/var/log/collectors/rsyslog/rsyslog.log`)
   from growing unbounded and filling up the "data" storage volume. rsyslog now
   writes one file per hour (`rsyslog-YYYY-MM-DD-HH.log`), which Wazuh reads
-  through a `<localfile>` block added to `ossec.conf` by the charm. rsyslog also
-  runs a maintenance program, configured in `etc/rsyslog.d/wazuh.conf`, that
+  through a `<localfile>` block added to `ossec.conf` by the charm. The charm also
+  runs a maintenance program every 30 seconds, through a Pebble check, that
   creates each file in advance, deletes it once Wazuh has read it completely, and
   deletes the oldest files, even if unread, when the ingest files use more than
   80% of the volume.
@@ -30,9 +30,8 @@ Each revision is versioned by the date of the revision.
   - The previous `rsyslog.log` file is no longer written to. It is deleted
     automatically only when the ingest files use more than 80% of the volume and
     it has not been written to for an hour; you can delete it manually.
-  - If your `custom-config-repository` overrides `etc/rsyslog.d/wazuh.conf`, the
-    maintenance program only runs if your file configures it. A file that still
-    writes to `rsyslog.log` keeps growing unbounded.
+  - If your `custom-config-repository` overrides `etc/rsyslog.d/wazuh.conf`, a
+    file that still writes to `rsyslog.log` keeps growing unbounded.
 
 ## 2026-11-10
 

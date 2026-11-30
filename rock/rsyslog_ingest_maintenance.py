@@ -4,8 +4,8 @@
 
 """Pre-create and clean up the hourly rsyslog ingest files read by wazuh-logcollector.
 
-rsyslog runs this program through omprog and sends it a line every 10 seconds (see
-etc/rsyslog.d/wazuh.conf); each line triggers one maintenance pass.
+This program performs a single maintenance pass and exits. It is run periodically by a
+Pebble exec check defined by the charm, as the user and group rsyslog writes the files as.
 
 wazuh-logcollector reads newly discovered files from their end, so each hour's file is
 created empty in advance. Files from finished hours are deleted once fully read, and the
@@ -17,7 +17,6 @@ import json
 import shutil
 import sys
 import syslog
-import time
 from pathlib import Path
 
 DIRECTORY = Path("/var/log/collectors/rsyslog")
@@ -26,7 +25,6 @@ LEGACY_FILE_NAME = "rsyslog.log"  # written by previous charm revisions
 GRACE = datetime.timedelta(minutes=5)
 HOUR = datetime.timedelta(hours=1)
 MAX_USAGE = 0.8
-PASS_INTERVAL = 5  # seconds; rsyslog sends a burst of lines every 10 seconds
 
 
 def path_for(hour: datetime.datetime) -> Path:
@@ -48,6 +46,14 @@ def volume_size() -> int:
     return shutil.disk_usage(DIRECTORY).total
 
 
+def _size(path: Path) -> int:
+    """Get the size of a regular file, or 0 if it is not one or has just been deleted."""
+    try:
+        return path.stat().st_size if path.is_file() else 0
+    except FileNotFoundError:
+        return 0
+
+
 def run_once(now: datetime.datetime) -> None:
     """Pre-create the current and next hour's files and clean up finished ones."""
     hour = now.replace(minute=0, second=0, microsecond=0)
@@ -59,7 +65,11 @@ def run_once(now: datetime.datetime) -> None:
     last_finished = path_for(now - GRACE - HOUR).name
     finished = [p for p in sorted(DIRECTORY.glob("rsyslog-*.log")) if p.name <= last_finished]
     for path in list(finished):
-        size = path.stat().st_size
+        try:
+            size = path.stat().st_size
+        except FileNotFoundError:
+            finished.remove(path)
+            continue
         if size == 0 or offsets.get(str(path), -1) >= size:
             path.unlink()
             finished.remove(path)
@@ -67,15 +77,15 @@ def run_once(now: datetime.datetime) -> None:
 
     # Count the files rather than the volume usage: deleted files still open by rsyslog or
     # wazuh-logcollector only free their space once closed
-    used = sum(p.stat().st_size for p in DIRECTORY.iterdir() if p.is_file())
+    used = sum(_size(p) for p in DIRECTORY.iterdir())
     legacy = DIRECTORY / LEGACY_FILE_NAME
     if legacy.exists() and legacy.stat().st_mtime < (now - HOUR).timestamp():
         finished.insert(0, legacy)
     limit = MAX_USAGE * volume_size()
     while used > limit and finished:
         path = finished.pop(0)
-        size = path.stat().st_size
-        path.unlink()
+        size = _size(path)
+        path.unlink(missing_ok=True)
         used -= size
         unread = max(size - offsets.get(str(path), 0), 0)
         syslog.syslog(
@@ -85,19 +95,22 @@ def run_once(now: datetime.datetime) -> None:
         )
 
 
-def main() -> None:
-    """Run a maintenance pass for each line received from rsyslog, at most every few seconds."""
+def main() -> int:
+    """Run a single maintenance pass.
+
+    Returns:
+        The exit code: 0 on success, 1 if the pass failed.
+    """
     syslog.openlog("rsyslog-ingest-maintenance", syslog.LOG_PID)
-    last_pass = -float(PASS_INTERVAL)
-    for _ in sys.stdin:
-        if time.monotonic() - last_pass < PASS_INTERVAL:
-            continue
-        last_pass = time.monotonic()
-        try:
-            run_once(datetime.datetime.now())  # local time, as rsyslog
-        except OSError as exc:
-            syslog.syslog(syslog.LOG_ERR, f"Maintenance pass failed: {exc}")
+    try:
+        run_once(datetime.datetime.now())  # local time, as rsyslog
+    except OSError as exc:
+        message = f"Maintenance pass failed: {exc}"
+        syslog.syslog(syslog.LOG_ERR, message)
+        print(message, file=sys.stderr)
+        return 1
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

@@ -60,12 +60,11 @@ overwritten.
 
 The default `etc/rsyslog.d/wazuh.conf` writes incoming logs to
 `/var/log/collectors/rsyslog/rsyslog-YYYY-MM-DD-HH.log` files, one per hour,
-which the charm configures Wazuh to read. The same file runs the
-`/usr/local/bin/rsyslog-ingest-maintenance` program, which creates these files in
-advance and deletes them once Wazuh has read them. If you override this file and
-still write incoming logs to disk, keep these file names and the `omprog` and
-`impstats` configuration that runs the maintenance program; otherwise, the files
-are neither read nor cleaned up.
+which the charm configures Wazuh to read. The charm runs the
+`/usr/local/bin/rsyslog-ingest-maintenance` program every 30 seconds, through a
+Pebble check, to create these files in advance and delete them once Wazuh has
+read them. If you override this file and still write incoming logs to disk, keep
+these file names; otherwise, the files are neither read nor cleaned up.
 
 ## Deploy a new configuration
 
