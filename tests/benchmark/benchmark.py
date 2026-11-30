@@ -54,9 +54,11 @@ SELF_SIGNED_CERTS_CHANNEL = "latest/stable"
 TRAEFIK_CHANNEL = "latest/edge"
 TRAEFIK_REVISION = 233
 WAZUH_INDEXER_CHANNEL = "4.14/edge"
-WAZUH_INDEXER_REVISION = 9
+# renovate: depName="wazuh-indexer"
+WAZUH_INDEXER_REVISION = 18
 WAZUH_DASHBOARD_CHANNEL = "4.14/edge"
-WAZUH_DASHBOARD_REVISION = 17
+# renovate: depName="wazuh-dashboard"
+WAZUH_DASHBOARD_REVISION = 28
 TEMPO_CHANNEL = "latest/stable"
 TEMPO_APP = "tempo"
 

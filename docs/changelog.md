@@ -6,12 +6,25 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 Each revision is versioned by the date of the revision.
 
-## 2026-11-12
+## 2026-11-30
 
 - Configure `wazuh-logcollector` to read the forwarded rsyslog ingest file
   (`/var/log/collectors/rsyslog/rsyslog.log`) by default, so mTLS syslog
   messages received on port 6514 generate alerts and archives without a
   `custom-config-repository` override.
+
+## 2026-11-24
+
+- Add a Metrics reference page listing the metrics exposed by the Wazuh exporter.
+- Update Wazuh manager to 4.14.10.
+- Track Wazuh manager patch releases with Renovate.
+- Document that the Wazuh indexer, dashboard and server must be upgraded together.
+
+## 2026-11-17
+
+- Avoid rotating the Wazuh API user credentials on every reconcile or restart.
+  When the container's API user database is reset, reapply the passwords stored
+  in the secret instead of generating new ones. Fixes #450.
 
 ## 2026-11-10
 
