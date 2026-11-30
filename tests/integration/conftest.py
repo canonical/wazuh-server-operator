@@ -31,9 +31,11 @@ MACHINE_MODEL_CONFIG = {
     "update-status-hook-interval": "5m",
 }
 WAZUH_DASHBOARD_CHANNEL = "4.14/edge"
-WAZUH_DASHBOARD_REVISION = 17
+# renovate: depName="wazuh-dashboard"
+WAZUH_DASHBOARD_REVISION = 28
 WAZUH_INDEXER_CHANNEL = "4.14/edge"
-WAZUH_INDEXER_REVISION = 9
+# renovate: depName="wazuh-indexer"
+WAZUH_INDEXER_REVISION = 18
 
 
 @pytest_asyncio.fixture(scope="module", name="model")
