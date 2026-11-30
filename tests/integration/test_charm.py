@@ -34,7 +34,9 @@ from tests.integration.helpers import (
     get_api_credentials_revision,
     get_k8s_service_address,
     get_leader,
+    get_unit_ip,
     get_wazuh_ip,
+    log_wazuh_api_diagnostics,
     provision_rsyslog_certificates,
     refresh_wazuh_indices,
     send_syslog_over_tls,
@@ -118,58 +120,17 @@ async def test_cluster_api_credentials(
     await model.wait_for_idle(apps=[application.name, traefik.name], status="active", timeout=1400)
 
     wazuh_leader = await get_leader(application)
+    credentials = await get_api_credentials(wazuh_leader)
+    password = credentials["wazuh"]
 
-    # get API password for wazuh
-    action = await wazuh_leader.run(
-        f"secret-get --label {state.WAZUH_API_CREDENTIAL_SECRET_LABEL} | grep -oP 'wazuh: \\K.*'",
-        timeout=10,
-    )
-    await action.wait()
-    code = action.results.get("return-code")
-    stdout = action.results.get("stdout")
-    stderr = action.results.get("stderr")
-    assert code == 0, f"Failed to get Wazuh API credentials: {stderr or stdout}"
-    password = stdout.strip()
-
-    # test API connection
     for unit in application.units:
-        action = await unit.run(
-            "ip -o -4 addr show dev eth0 | grep -oP 'inet \\K[^/]+'", timeout=10
-        )
-        await action.wait()
-        code = action.results.get("return-code")
-        stdout = action.results.get("stdout")
-        stderr = action.results.get("stderr")
-        assert code == 0, f"Failed to get unit IP: {stderr or stdout}"
-        ip = stdout.strip()
-
-        logger.info(
-            "Attempting auth with Wazuh API on unit %s (IP %s) with password %s",
-            unit.name,
-            ip,
-            password,
-        )
-        retries = 5
-        while retries:
-            url = f"https://{ip}:55000/security/user/authenticate"
-            response = requests.get(  # nosec
-                url,
-                auth=("wazuh", password),
-                timeout=10,
-                verify=False,
-            )
-
-            if response.status_code == 200:
-                break
-
-            logger.warning(
-                "Wazuh API authentication failed with status %s. %s retries remaining. %s.",
-                response.status_code,
-                retries,
-                url,
-            )
-            retries -= 1
-            await asyncio.sleep(1)
+        ip = await get_unit_ip(unit)
+        logger.info("Attempting auth with Wazuh API on unit %s (IP %s)", unit.name, ip)
+        try:
+            response = await asyncio.to_thread(authenticate_wazuh_api, ip, "wazuh", password)
+        except AssertionError:
+            await log_wazuh_api_diagnostics(model, unit, ip, credentials)
+            raise
         assert response.status_code == 200, f"Wazuh API authentication failed for {unit.name}."
         logger.info("Successfully authenticated to API on unit %s", unit.name)
 
@@ -452,18 +413,13 @@ async def test_api_credentials_survive_pod_restart(model: Model, application: Ap
         f"Before: {revision_before}, after: {revision_after}"
     )
 
-    api_ip = await leader.get_public_address()
-    if not api_ip:
-        # k8s units don't always have a public address populated; fall back to the pod IP.
-        action = await leader.run(
-            "ip -o -4 addr show dev eth0 | grep -oP 'inet \\K[^/]+'", timeout=10
-        )
-        await action.wait()
-        assert action.results.get("return-code") == 0, action.results
-        api_ip = action.results["stdout"].strip()
-    assert api_ip, "Expected the Wazuh leader to have a reachable IP address"
+    api_ip = await get_unit_ip(leader)
     for username, password in credentials_after.items():
-        response = authenticate_wazuh_api(api_ip, username, password)
+        try:
+            response = await asyncio.to_thread(authenticate_wazuh_api, api_ip, username, password)
+        except AssertionError:
+            await log_wazuh_api_diagnostics(model, leader, api_ip, credentials_after)
+            raise
         assert response.status_code == 200, (
             f"API authentication failed for user {username} after pod restart: "
             f"status {response.status_code}"
