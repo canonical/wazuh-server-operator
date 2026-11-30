@@ -181,57 +181,6 @@ async def get_unit_ip(unit: Unit) -> str:
     return stdout.strip()
 
 
-async def log_wazuh_api_diagnostics(
-    model: Model, unit: Unit, api_ip: str, credentials: dict[str, str]
-) -> None:
-    """Log information to tell apart a stale secret from an API reset to default users.
-
-    This is best effort and never raises, so it cannot hide the original failure.
-
-    Args:
-        model: the Juju model.
-        unit: the unit hosting the API.
-        api_ip: the IP address of the API.
-        credentials: the API credentials read from the secret.
-    """
-    try:
-        logger.error(
-            "API diagnostics: secret revision %s", await get_api_credentials_revision(model)
-        )
-    except Exception as exc:  # pylint: disable=broad-exception-caught
-        logger.error("API diagnostics: could not read secret revision: %s", exc)
-    for username, details in state.WAZUH_USERS.items():
-        for label, password in (
-            ("stored", credentials.get(username)),
-            ("default", details["default_password"]),
-        ):
-            if not password:
-                continue
-            try:
-                response = requests.get(  # nosec
-                    f"https://{api_ip}:{wazuh.API_PORT}/security/user/authenticate",
-                    auth=(username, str(password)),
-                    timeout=10,
-                    verify=False,
-                )
-                result: int | str = response.status_code
-            except requests.exceptions.RequestException as exc:
-                result = repr(exc)
-            logger.error("API diagnostics: %s password for %s -> %s", label, username, result)
-    try:
-        action = await unit.run(
-            "PEBBLE_SOCKET=/charm/containers/wazuh-server/pebble.socket /charm/bin/pebble exec -- "
-            "ls -l --time-style=full-iso /var/ossec/api/configuration/security/; "
-            "PEBBLE_SOCKET=/charm/containers/wazuh-server/pebble.socket /charm/bin/pebble "
-            "services",
-            timeout=30,
-        )
-        await action.wait()
-        logger.error("API diagnostics: RBAC files and services: %s", action.results)
-    except Exception as exc:  # pylint: disable=broad-exception-caught
-        logger.error("API diagnostics: could not inspect the container: %s", exc)
-
-
 async def append_wazuh_alert(unit: Unit, event_token: str) -> None:
     """Append an indexable event to the alerts file watched by Filebeat."""
     timestamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f")

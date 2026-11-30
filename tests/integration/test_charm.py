@@ -35,7 +35,6 @@ from tests.integration.helpers import (
     get_leader,
     get_unit_ip,
     get_wazuh_ip,
-    log_wazuh_api_diagnostics,
     provision_rsyslog_certificates,
     refresh_wazuh_indices,
     send_syslog_over_tls,
@@ -125,11 +124,7 @@ async def test_cluster_api_credentials(
     for unit in application.units:
         ip = await get_unit_ip(unit)
         logger.info("Attempting auth with Wazuh API on unit %s (IP %s)", unit.name, ip)
-        try:
-            response = authenticate_wazuh_api(ip, "wazuh", password)
-        except AssertionError:
-            await log_wazuh_api_diagnostics(model, unit, ip, credentials)
-            raise
+        response = authenticate_wazuh_api(ip, "wazuh", password)
         assert response.status_code == 200, f"Wazuh API authentication failed for {unit.name}."
         logger.info("Successfully authenticated to API on unit %s", unit.name)
 
@@ -414,11 +409,7 @@ async def test_api_credentials_survive_pod_restart(model: Model, application: Ap
 
     api_ip = await get_unit_ip(leader)
     for username, password in credentials_after.items():
-        try:
-            response = authenticate_wazuh_api(api_ip, username, password)
-        except AssertionError:
-            await log_wazuh_api_diagnostics(model, leader, api_ip, credentials_after)
-            raise
+        response = authenticate_wazuh_api(api_ip, username, password)
         assert response.status_code == 200, (
             f"API authentication failed for user {username} after pod restart: "
             f"status {response.status_code}"
