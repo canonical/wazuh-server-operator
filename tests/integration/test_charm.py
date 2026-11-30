@@ -5,7 +5,6 @@
 
 """Integration tests."""
 
-import asyncio
 import logging
 import secrets
 import ssl
@@ -127,7 +126,7 @@ async def test_cluster_api_credentials(
         ip = await get_unit_ip(unit)
         logger.info("Attempting auth with Wazuh API on unit %s (IP %s)", unit.name, ip)
         try:
-            response = await asyncio.to_thread(authenticate_wazuh_api, ip, "wazuh", password)
+            response = authenticate_wazuh_api(ip, "wazuh", password)
         except AssertionError:
             await log_wazuh_api_diagnostics(model, unit, ip, credentials)
             raise
@@ -416,7 +415,7 @@ async def test_api_credentials_survive_pod_restart(model: Model, application: Ap
     api_ip = await get_unit_ip(leader)
     for username, password in credentials_after.items():
         try:
-            response = await asyncio.to_thread(authenticate_wazuh_api, api_ip, username, password)
+            response = authenticate_wazuh_api(api_ip, username, password)
         except AssertionError:
             await log_wazuh_api_diagnostics(model, leader, api_ip, credentials_after)
             raise
