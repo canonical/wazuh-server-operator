@@ -8,6 +8,13 @@
       "transformTemplates": [
         "{\"releases\": [{\"version\": $string($$.(`channel-map`[channel.risk = 'edge' and channel.track = 'latest' and channel.base.architecture = 'amd64' and channel.base.channel = '24.04'].revision.revision))}]}"
       ]
+    },
+    "charmhub-wazuh": {
+      "defaultRegistryUrlTemplate": "https://api.charmhub.io/v2/charms/info/{{packageName}}?fields=channel-map",
+      "format": "json",
+      "transformTemplates": [
+        "{\"releases\": [{\"version\": $string($$.(`channel-map`[channel.risk = 'edge' and channel.track = '4.14' and channel.base.architecture = 'amd64'].revision.revision))}]}"
+      ]
     }
   },
   "customManagers": [
@@ -35,6 +42,19 @@
       "matchStrings": [
         "# renovate: depName=\"(?<packageName>[^\"]+)\"\\s*\\n\\s*(?<fieldName>[a-zA-Z0-9_]+)\\s*=\\s*(?<currentValue>\\d+)"
       ],
+      "versioningTemplate": "semver-coerced"
+    },
+    {
+      "customType": "regex",
+      "description": "Update the Wazuh indexer/dashboard charm revisions used in tests",
+      "managerFilePatterns": [
+        "/^tests/(integration/conftest|benchmark/benchmark)\\.py$/"
+      ],
+      "matchStrings": [
+        "# renovate: depName=\"(?<packageName>[^\"]+)\"\\s*\\n\\s*[A-Z_]+_REVISION\\s*=\\s*(?<currentValue>\\d+)"
+      ],
+      "depNameTemplate": "{{{packageName}}}",
+      "datasourceTemplate": "custom.charmhub-wazuh",
       "versioningTemplate": "semver-coerced"
     },
     {
@@ -69,6 +89,21 @@
       "enabled": true,
       "matchDatasources": [
         "custom.charmhub"
+      ]
+    },
+    {
+      "description": "Wazuh indexer/dashboard charm revisions are integers (seen as major bumps); group them with all non-major updates.",
+      "automerge": true,
+      "enabled": true,
+      "groupName": "all non-major dependencies",
+      "groupSlug": "all-minor-patch",
+      "matchDatasources": [
+        "custom.charmhub-wazuh"
+      ],
+      "matchUpdateTypes": [
+        "major",
+        "minor",
+        "patch"
       ]
     },
     {
