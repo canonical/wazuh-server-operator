@@ -82,6 +82,7 @@ def traefik_fixture(juju: jubilant.Juju) -> str:
             app=TRAEFIK_APP,
             channel="latest/edge",
             revision=233,
+            base="ubuntu@20.04",
             trust=True,
             config={"external_hostname": "wazuh-server.local"},
         )
@@ -97,7 +98,7 @@ def traefik_fixture(juju: jubilant.Juju) -> str:
 def manual_tls_certificates_fixture(juju: jubilant.Juju) -> str:
     """Deploy manual-tls-certificates: the test supplies the cert chain via juju actions."""
     if not is_deployed(juju, MANUAL_TLS_APP):
-        juju.deploy(MANUAL_TLS_APP, app=MANUAL_TLS_APP, channel="latest/stable")
+        juju.deploy(MANUAL_TLS_APP, app=MANUAL_TLS_APP, channel="1/stable")
         juju.wait(
             lambda status: jubilant.all_active(status, MANUAL_TLS_APP),
             error=lambda status: jubilant.any_error(status, MANUAL_TLS_APP),
@@ -113,7 +114,7 @@ def machine_self_signed_certificates_fixture(machine_juju: jubilant.Juju) -> str
         machine_juju.deploy(
             app_name,
             app=app_name,
-            channel="latest/stable",
+            channel="1/stable",
             config={"ca-common-name": "machine test CA"},
         )
     return app_name
@@ -141,6 +142,7 @@ def opensearch_provider_fixture(
         app=app_name,
         channel=WAZUH_INDEXER_CHANNEL,
         revision=WAZUH_INDEXER_REVISION,
+        base="ubuntu@22.04",
         num_units=num_units,
         config={"profile": "testing"},
     )
@@ -172,6 +174,7 @@ def wazuh_dashboard_fixture(
         app=app_name,
         channel=WAZUH_DASHBOARD_CHANNEL,
         revision=WAZUH_DASHBOARD_REVISION,
+        base="ubuntu@22.04",
         num_units=1,
     )
     machine_juju.integrate(machine_self_signed_certificates, app_name)
