@@ -15,7 +15,7 @@ from ops.testing import Harness
 from pydantic import AnyUrl
 
 import wazuh
-from certificates_observer import CertificatesObserver
+from certificates_observer import SECRET_LABEL, CertificatesObserver
 from charm import WAZUH_PEER_RELATION_NAME, WazuhServerCharm
 from state import (
     WAZUH_API_CREDENTIAL_SECRET_LABEL,
@@ -184,6 +184,8 @@ def test_reconcile_reaches_active_status_when_repository_and_password_configured
     harness = Harness(WazuhServerCharm)
     harness.set_model_name("wazuh-server")
     harness.begin()
+    key_secret_id = harness.add_model_secret(harness.charm.app, {"key": "private-key"})
+    harness.charm.model.get_secret(id=key_secret_id, label=SECRET_LABEL)
     harness.add_relation(WAZUH_PEER_RELATION_NAME, harness.charm.app.name)
     container = harness.model.unit.containers.get("wazuh-server")
     assert container
@@ -293,6 +295,8 @@ def test_reconcile_reaches_active_status_when_repository_and_password_not_config
     harness = Harness(WazuhServerCharm)
     harness.set_model_name("wazuh-server")
     harness.begin()
+    key_secret_id = harness.add_model_secret(harness.charm.app, {"key": "private-key"})
+    harness.charm.model.get_secret(id=key_secret_id, label=SECRET_LABEL)
     harness.add_relation(WAZUH_PEER_RELATION_NAME, harness.charm.app.name)
     container = harness.model.unit.containers.get("wazuh-server")
     assert container

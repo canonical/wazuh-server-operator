@@ -49,6 +49,10 @@ class CertificatesObserver(Object):
         self.framework.observe(
             self._charm.on.certificates_relation_joined, self._on_certificates_relation_joined
         )
+        self.framework.observe(
+            self._charm.on.config_changed, self._on_certificates_relation_joined
+        )
+        self.framework.observe(self._charm.on.update_status, self._on_certificates_relation_joined)
         self.framework.observe(self.certificates.on.certificate_available, self._charm.reconcile)
         self.framework.observe(
             self.certificates.on.certificate_expiring, self._on_certificate_expiring
@@ -67,6 +71,9 @@ class CertificatesObserver(Object):
             renew: whether to generate a new private key.
 
         Returns: the private key.
+
+        Raises:
+            IncompleteStateError: if the leader has not generated a private key yet.
         """
         return self._get_private_key(label=SECRET_LABEL, renew=renew)
 
@@ -95,6 +102,8 @@ class CertificatesObserver(Object):
                 self._charm.app.add_secret(content={"key": private_key}, label=label)
             else:
                 logger.debug("Secret for private key not found and we are not leader.")
+        if not private_key:
+            raise IncompleteStateError("Waiting for leader to generate a private key.")
         return private_key
 
     def get_csr(self, renew: bool = False) -> bytes:
@@ -106,7 +115,7 @@ class CertificatesObserver(Object):
         Returns: the certificate signing request.
 
         Raises:
-            IncompleteStateError: if the external hostname is not yet available.
+            IncompleteStateError: if the hostname or the leader's CSR is not yet available.
         """
         subject = self._charm.external_hostname
         if not subject:
@@ -142,11 +151,7 @@ class CertificatesObserver(Object):
             return content["csr"].encode("utf-8")
         if not self._charm.unit.is_leader():
             raise IncompleteStateError("Waiting for leader to generate a certificate request.")
-        csr = certificates.generate_csr(
-            private_key=self._get_private_key(label=label, renew=False).encode(),
-            subject=subject,
-            **_subject_alternative_names(subject),
-        )
+        csr = self._generate_certificate_signing_request(subject, label)
         # Private key generation adds the secret on the first call.
         secret = self._charm.model.get_secret(label=label)
         content = secret.get_content(refresh=True)
@@ -154,18 +159,55 @@ class CertificatesObserver(Object):
         secret.set_content(content=content)
         return csr
 
-    def _on_certificates_relation_joined(self, event: ops.RelationJoinedEvent) -> None:
-        """Relation joined event handler."""
+    def _generate_certificate_signing_request(self, subject: str, label: str) -> bytes:
+        """Generate a CSR without persisting it.
+
+        Args:
+            subject: the subject for the certificate signing request.
+            label: the label identifying the private key.
+
+        Returns:
+            A new CSR signed with the existing private key.
+        """
+        return certificates.generate_csr(
+            private_key=self._get_private_key(label=label, renew=False).encode(),
+            subject=subject,
+            **_subject_alternative_names(subject),
+        )
+
+    def _request_certificate_renewal(self) -> None:
+        """Request renewal before replacing the stored CSR."""
+        old_csr = self.get_csr()
+        subject = self._charm.external_hostname
+        if not subject:
+            raise IncompleteStateError("External hostname is not yet present.")
+        new_csr = self._generate_certificate_signing_request(subject, SECRET_LABEL)
+        self.certificates.request_certificate_renewal(
+            old_certificate_signing_request=old_csr,
+            new_certificate_signing_request=new_csr,
+        )
+        secret = self._charm.model.get_secret(label=SECRET_LABEL)
+        content = secret.get_content(refresh=True)
+        content["csr"] = new_csr.decode("utf-8")
+        secret.set_content(content=content)
+
+    def _on_certificates_relation_joined(self, _: ops.HookEvent) -> None:
+        """Request a certificate, retrying on later hooks if not yet ready."""
+        if not self._charm.model.get_relation(RELATION_NAME):
+            return
         try:
-            self.certificates.request_certificate_creation(
-                certificate_signing_request=self.get_csr()
-            )
+            csr = self.get_csr()
+            if any(
+                request.csr == csr.decode().strip()
+                for request in self.certificates.get_certificate_signing_requests()
+            ):
+                return
+            self.certificates.request_certificate_creation(certificate_signing_request=csr)
             self._charm.unit.status = ops.WaitingStatus(
                 "Certificates do not exist. Waiting for new certificates to be issued."
             )
         except IncompleteStateError:
             self._charm.unit.status = ops.WaitingStatus("Charm not ready to make a CSR.")
-            event.defer()
 
     def _on_certificates_relation_broken(self, _: ops.RelationBrokenEvent) -> None:
         """Relation broken event handler."""
@@ -181,12 +223,11 @@ class CertificatesObserver(Object):
         Args:
             event: the event triggering the handler.
         """
+        if not self._charm.unit.is_leader():
+            return
         if event.certificate == self._charm.state.rsyslog_public_cert:
             try:
-                self.certificates.request_certificate_renewal(
-                    old_certificate_signing_request=self.get_csr(),
-                    new_certificate_signing_request=self.get_csr(renew=True),
-                )
+                self._request_certificate_renewal()
                 logger.debug("TLS certificate expiring. Requested renewed certificate.")
                 self._charm.unit.status = ops.WaitingStatus(
                     "Certificate expiring. Waiting for new certificate to be issued."
@@ -195,7 +236,6 @@ class CertificatesObserver(Object):
                 self._charm.unit.status = ops.WaitingStatus(
                     "Charm not ready to renew expiring certificate."
                 )
-                event.defer()
 
     def _on_certificate_invalidated(self, event: certificates.CertificateInvalidatedEvent) -> None:
         """Certificate invalidated event handler.
@@ -203,12 +243,11 @@ class CertificatesObserver(Object):
         Args:
             event: the event triggering the handler.
         """
+        if not self._charm.unit.is_leader():
+            return
         if event.certificate == self._charm.state.rsyslog_public_cert:
             try:
-                self.certificates.request_certificate_renewal(
-                    old_certificate_signing_request=self.get_csr(),
-                    new_certificate_signing_request=self.get_csr(renew=True),
-                )
+                self._request_certificate_renewal()
                 logger.debug("TLS certificate invalidated.")
                 self._charm.unit.status = ops.WaitingStatus(
                     "Certificate invalidated. Waiting for new certificate to be issued."
@@ -217,4 +256,3 @@ class CertificatesObserver(Object):
                 self._charm.unit.status = ops.WaitingStatus(
                     "Charm not ready to renew the certificate."
                 )
-                event.defer()

@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 Each revision is versioned by the date of the revision.
 
+## 2026-12-01
+
+- Prevent stale secret revisions from reverting renewed certificate signing requests
+  and blocking the charm after a restart. Only the leader writes keys and CSRs or
+  requests renewal; followers read the latest values and wait for the leader's CSR.
+
 ## 2026-11-24
 
 - Add a Metrics reference page listing the metrics exposed by the Wazuh exporter.
