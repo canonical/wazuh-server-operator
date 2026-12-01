@@ -303,20 +303,21 @@ def sync_ossec_conf(  # pylint: disable=too-many-locals, too-many-arguments  # n
         )
         elements[0].append(new_conf)
 
-    for ingest_localfile in ossec_config_tree.xpath(
+    # Add the <localfile> block unless one already reads the ingest files (for example, when a
+    # custom-config-repository provides one), so that it can be customised.
+    if not ossec_config_tree.xpath(
         f"/root/ossec_config/localfile[location='{INGEST_LOG_FILES}']"
     ):
-        ingest_localfile.getparent().remove(ingest_localfile)
-    # Resume from the last read position after a restart, unless over 2GB behind
-    elements[0].append(
-        etree.fromstring(
-            "<localfile>"
-            "<log_format>syslog</log_format>"
-            f"<location>{INGEST_LOG_FILES}</location>"
-            '<only-future-events max-size="2GB">no</only-future-events>'
-            "</localfile>"
+        # Resume from the last read position after a restart, unless over 2GB behind
+        elements[0].append(
+            etree.fromstring(
+                "<localfile>"
+                "<log_format>syslog</log_format>"
+                f"<location>{INGEST_LOG_FILES}</location>"
+                '<only-future-events max-size="2GB">no</only-future-events>'
+                "</localfile>"
+            )
         )
-    )
 
     new_conf_bytes: bytes = b"".join(
         [etree.tostring(element, pretty_print=True, encoding="utf-8") for element in elements]

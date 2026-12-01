@@ -71,7 +71,10 @@ which the charm configures Wazuh to read. The charm runs the
 `/usr/local/bin/rsyslog-ingest-maintenance` program every 30 seconds, through a
 Pebble check, to create these files in advance and delete them once Wazuh has
 read them. If you override this file and still write incoming logs to disk, keep
-these file names; otherwise, the files are neither read nor cleaned up.
+these file names; otherwise, the files are neither read nor cleaned up. The
+charm adds the `<localfile>` block that reads these files to `ossec.conf` unless
+your `etc/ossec.conf` already has one for `/var/log/collectors/rsyslog/rsyslog-*.log`,
+which you can use to customise how they are read.
 
 `etc/internal_options.conf` is never deleted, even if your repository does not
 include it: the container always keeps the stock file that matches its Wazuh

@@ -119,6 +119,36 @@ def test_sync_ossec_conf_ingest_localfile_is_idempotent(monkeypatch: pytest.Monk
     assert len(tree.xpath(f"//localfile[location='{wazuh.INGEST_LOG_FILES}']")) == 1
 
 
+def test_sync_ossec_conf_preserves_custom_ingest_localfile(monkeypatch: pytest.MonkeyPatch) -> None:
+    """
+    arrange: a Wazuh configuration with a custom block reading the ingest files.
+    act: sync the Wazuh configuration.
+    assert: the custom block is preserved and no other block reading the ingest files is added.
+    """
+    harness = Harness(ops.CharmBase, meta=CHARM_METADATA)
+    harness.begin_with_initial_hooks()
+    container = harness.charm.unit.get_container("wazuh-server")
+    monkeypatch.setattr(container, "exec", unittest.mock.MagicMock())
+    ossec_content = Path("tests/unit/resources/ossec.conf").read_text(encoding="utf-8")
+    ossec_content = ossec_content.replace(
+        "<placeholder/>",
+        "<localfile><log_format>json</log_format>"
+        f"<location>{wazuh.INGEST_LOG_FILES}</location></localfile>",
+    )
+    container.push(wazuh.OSSEC_CONF_PATH, ossec_content, make_dirs=True)
+
+    wazuh.sync_ossec_conf(
+        container, ["10.0.0.2:9200"], "10.1.0.2", "wazuh-server/0", secrets.token_hex(32)
+    )
+
+    ossec_config = container.pull(wazuh.OSSEC_CONF_PATH, encoding="utf-8").read()
+    tree = etree.fromstring(f"<root>{ossec_config}</root>")  # nosec
+    localfiles = tree.xpath(f"//localfile[location='{wazuh.INGEST_LOG_FILES}']")
+    assert len(localfiles) == 1
+    assert localfiles[0].find("log_format").text == "json"
+    assert localfiles[0].find("only-future-events") is None
+
+
 DEFAULT_INTERNAL_OPTIONS_LINES = (
     "logcollector.queue_size=220000\n"
     "analysisd.decode_event_queue_size=220000\n"
