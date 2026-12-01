@@ -5,7 +5,6 @@
 
 """Integration tests."""
 
-import asyncio
 import logging
 import secrets
 import ssl
@@ -18,7 +17,6 @@ import sh
 import yaml
 from juju.application import Application
 from juju.model import Model
-from juju.unit import Unit
 from pytest_operator.plugin import OpsTest
 from tenacity import RetryError
 
@@ -27,10 +25,15 @@ import wazuh
 from tests.integration.helpers import (
     RsyslogCertificateAuthority,
     append_wazuh_alert,
+    authenticate_wazuh_api,
     count_indexed_events,
     filebeat_diagnostics,
     found_in_logs,
+    get_api_credentials,
+    get_api_credentials_revision,
     get_k8s_service_address,
+    get_leader,
+    get_unit_ip,
     get_wazuh_ip,
     provision_rsyslog_certificates,
     refresh_wazuh_indices,
@@ -114,67 +117,14 @@ async def test_cluster_api_credentials(
     """
     await model.wait_for_idle(apps=[application.name, traefik.name], status="active", timeout=1400)
 
-    wazuh_leader = None
-    wazuh_followers = []
+    wazuh_leader = await get_leader(application)
+    credentials = await get_api_credentials(wazuh_leader)
+    password = credentials["wazuh"]
+
     for unit in application.units:
-        if await unit.is_leader_from_status():
-            wazuh_leader = unit
-        else:
-            wazuh_followers.append(unit)
-
-    assert isinstance(wazuh_leader, Unit), "Could not find Wazuh leader"
-
-    # get API password for wazuh
-    action = await wazuh_leader.run(
-        f"secret-get --label {state.WAZUH_API_CREDENTIAL_SECRET_LABEL} | grep -oP 'wazuh: \\K.*'",
-        timeout=10,
-    )
-    await action.wait()
-    code = action.results.get("return-code")
-    stdout = action.results.get("stdout")
-    stderr = action.results.get("stderr")
-    assert code == 0, f"Failed to get Wazuh API credentials: {stderr or stdout}"
-    password = stdout.strip()
-
-    # test API connection
-    for unit in application.units:
-        action = await unit.run(
-            "ip -o -4 addr show dev eth0 | grep -oP 'inet \\K[^/]+'", timeout=10
-        )
-        await action.wait()
-        code = action.results.get("return-code")
-        stdout = action.results.get("stdout")
-        stderr = action.results.get("stderr")
-        assert code == 0, f"Failed to get unit IP: {stderr or stdout}"
-        ip = stdout.strip()
-
-        logger.info(
-            "Attempting auth with Wazuh API on unit %s (IP %s) with password %s",
-            unit.name,
-            ip,
-            password,
-        )
-        retries = 5
-        while retries:
-            url = f"https://{ip}:55000/security/user/authenticate"
-            response = requests.get(  # nosec
-                url,
-                auth=("wazuh", password),
-                timeout=10,
-                verify=False,
-            )
-
-            if response.status_code == 200:
-                break
-
-            logger.warning(
-                "Wazuh API authentication failed with status %s. %s retries remaining. %s.",
-                response.status_code,
-                retries,
-                url,
-            )
-            retries -= 1
-            await asyncio.sleep(1)
+        ip = await get_unit_ip(unit)
+        logger.info("Attempting auth with Wazuh API on unit %s (IP %s)", unit.name, ip)
+        response = authenticate_wazuh_api(ip, "wazuh", password)
         assert response.status_code == 200, f"Wazuh API authentication failed for {unit.name}."
         logger.info("Successfully authenticated to API on unit %s", unit.name)
 
@@ -413,3 +363,54 @@ async def test_rsyslog_full_chain_written(application: Application):
     await action.wait()
     certificate_count = (action.results.get("stdout") or "").count("-----BEGIN CERTIFICATE-----")
     assert certificate_count >= 3, f"Expected the full chain, found {certificate_count}"
+
+
+@pytest.mark.abort_on_fail
+async def test_api_credentials_survive_pod_restart(model: Model, application: Application):
+    """
+    Arrange: a deployed Wazuh with previously-rotated API credentials in the secret.
+    Act: force-delete the pod and wait for the replacement to become ready.
+    Assert: the credentials in the Juju secret are unchanged, the secret revision is
+        unchanged, and the credentials still authenticate against the API.
+    """
+    leader = await get_leader(application)
+
+    credentials_before = await get_api_credentials(leader)
+    revision_before = await get_api_credentials_revision(model)
+    assert credentials_before, "Expected API credentials secret to be present"
+
+    pod_name = leader.name.replace("/", "-")
+    sh.kubectl.delete.pod(pod_name, namespace=model.name)
+    sh.kubectl.wait(
+        f"pod/{pod_name}",
+        "--for=condition=Ready",
+        namespace=model.name,
+        timeout="10m",
+    )
+    await model.wait_for_idle(
+        apps=[application.name],
+        status="active",
+        raise_on_error=True,
+        timeout=1400,
+    )
+
+    credentials_after = await get_api_credentials(leader)
+    revision_after = await get_api_credentials_revision(model)
+    assert credentials_after, "Expected API credentials secret to still be present"
+
+    assert credentials_before == credentials_after, (
+        f"API credentials were rotated across pod restart. "
+        f"Before: {credentials_before}, after: {credentials_after}"
+    )
+    assert revision_before == revision_after, (
+        f"API credentials secret revision changed across pod restart. "
+        f"Before: {revision_before}, after: {revision_after}"
+    )
+
+    api_ip = await get_unit_ip(leader)
+    for username, password in credentials_after.items():
+        response = authenticate_wazuh_api(api_ip, username, password)
+        assert response.status_code == 200, (
+            f"API authentication failed for user {username} after pod restart: "
+            f"status {response.status_code}"
+        )

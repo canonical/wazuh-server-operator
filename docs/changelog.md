@@ -32,9 +32,30 @@ Each revision is versioned by the date of the revision.
     it has not been written to for an hour; you can delete it manually.
   - If your `custom-config-repository` overrides `etc/rsyslog.d/wazuh.conf`, a
     file that still writes to `rsyslog.log` keeps growing unbounded.
+- Add a Metrics reference page listing the metrics exposed by the Wazuh exporter.
+- Update Wazuh manager to 4.14.10.
+- Track Wazuh manager patch releases with Renovate.
+- Document that the Wazuh indexer, dashboard and server must be upgraded together.
+
+## 2026-11-17
+
+- Avoid rotating the Wazuh API user credentials on every reconcile or restart.
+  When the container's API user database is reset, reapply the passwords stored
+  in the secret instead of generating new ones. Fixes #450.
 
 ## 2026-11-10
 
+- Qualify `master_fqdn`/`units_fqdns` with the Kubernetes namespace and cluster
+  domain (`<namespace>.svc.cluster.local`), so `traefik-route` backends resolve
+  correctly when Traefik is related cross-model from a different namespace.
+- Preserve the stock `var/ossec/etc/internal_options.conf` when a
+  `custom-config-repository` does not provide one, while still allowing the
+  repository to override it if it does.
+- Stop `sync_wazuh_config_files` from failing when the `custom-config-repository`
+  does not provide `var/ossec/integrations/` or `var/ossec/etc/shared/default/`.
+- Include the subject (ingress hostname or IP) as a subjectAltName in the
+  rsyslog server certificate's CSR, so TLS clients that require SANs (such as
+  Go's crypto/tls) can validate the certificate.
 - Refresh Wazuh API credentials from a single secret-content snapshot on consumer
   reads, and emit data-available events only for usable relation data.
 - Preserve recoverable credential-read failures with safe diagnostics.
