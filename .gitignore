@@ -1,5 +1,6 @@
 .github/copilot-instructions.md
 venv/
+.venv
 build/
 *.charm
 .tox/
