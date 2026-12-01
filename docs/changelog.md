@@ -33,7 +33,7 @@ Each revision is versioned by the date of the revision.
   - If your `custom-config-repository` overrides `etc/rsyslog.d/wazuh.conf`, a
     file that still writes to `rsyslog.log` keeps growing unbounded.
 - Add a Metrics reference page listing the metrics exposed by the Wazuh exporter.
-- Update Wazuh manager to 4.14.10.
+- Update Wazuh manager to 4.14.11.
 - Track Wazuh manager patch releases with Renovate.
 - Document that the Wazuh indexer, dashboard and server must be upgraded together.
 
