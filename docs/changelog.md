@@ -6,6 +6,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 Each revision is versioned by the date of the revision.
 
+## 2026-12-01
+
+- Run the integration tests on Canonical K8s instead of MicroK8s.
+- Add a Juju 4.1/edge integration test suite alongside Juju 3.6.
+
 ## 2026-11-24
 
 - Add a Metrics reference page listing the metrics exposed by the Wazuh exporter.

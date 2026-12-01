@@ -150,22 +150,22 @@ that can be used for linting and formatting code when you're preparing contribut
 ### Build the rock and charm
 
 Use [Rockcraft](https://ubuntu.com/containers/rockcraft/docs/1/) to create an
-OCI image for the Wazuh server app, and then upload the image to a MicroK8s registry,
+OCI image for the Wazuh server app, and then upload the image to a local registry,
 which stores OCI archives so they can be downloaded and deployed.
 
-Enable the MicroK8s registry:
+Start a local registry:
 
 ```bash
-microk8s enable registry
+docker run -d -p 5000:5000 --restart always --name registry registry:2
 ```
 
 The following commands pack the OCI image and push it into
-the MicroK8s registry:
+the local registry:
 
 ```bash
 cd <project_dir>/rock
 rockcraft pack
-skopeo --insecure-policy copy --dest-tls-verify=false oci-archive:<rock-name>.rock docker://localhost:32000/<app-name>:latest
+skopeo --insecure-policy copy --dest-tls-verify=false oci-archive:<rock-name>.rock docker://localhost:5000/<app-name>:latest
 ```
 
 Build the charm in this git repository using:
