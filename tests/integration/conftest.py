@@ -149,7 +149,7 @@ def opensearch_provider_fixture(
     )
     machine_juju.integrate(machine_self_signed_certificates, app_name)
     machine_juju.wait(
-        lambda status: jubilant.all_active(status, app_name),
+        lambda status: all_units_active(status, app_name),
         error=lambda status: jubilant.any_error(status, app_name),
         timeout=DEPLOY_TIMEOUT,
     )
