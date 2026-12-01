@@ -10,6 +10,8 @@ Each revision is versioned by the date of the revision.
 
 - Run the integration tests on Canonical K8s instead of MicroK8s.
 - Add a Juju 4.1/edge integration test suite alongside Juju 3.6.
+- Migrate the integration tests from pytest-operator and python-libjuju to Jubilant
+  and pytest-jubilant, which also supports Juju 4.
 
 ## 2026-11-24
 

@@ -31,10 +31,10 @@ integration-suites:
     prepare: |
       sudo -iu ubuntu bash "$SPREAD_PATH/tests/integration/pre_run_script.sh"
     pytest-arguments-template: |
-      --controller=concierge-k8s
-      --model=testing
-      --kube-config=~/.kube/config
-      --keep-models
+      --exitfirst
+      --juju-controller=concierge-k8s
+      --juju-model=testing
+      --no-juju-teardown
       --single-node-indexer
   tests/integration-juju3/:
     summary: integration tests (Juju 3)
@@ -47,8 +47,8 @@ integration-suites:
     prepare: |
       sudo -iu ubuntu bash "$SPREAD_PATH/tests/integration/pre_run_script.sh"
     pytest-arguments-template: |
-      --controller=concierge-k8s
-      --model=testing
-      --kube-config=~/.kube/config
-      --keep-models
+      --exitfirst
+      --juju-controller=concierge-k8s
+      --juju-model=testing
+      --no-juju-teardown
       --single-node-indexer

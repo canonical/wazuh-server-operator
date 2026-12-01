@@ -10,20 +10,19 @@ import secrets
 import ssl
 from pathlib import Path
 
+import jubilant
 import pytest
 import requests
 import requests.adapters
 import sh
 import yaml
-from juju.application import Application
-from juju.model import Model
-from pytest_operator.plugin import OpsTest
 from tenacity import RetryError
 
 import state
 import wazuh
 from tests.integration.helpers import (
     RsyslogCertificateAuthority,
+    all_active_and_idle,
     append_wazuh_alert,
     authenticate_wazuh_api,
     count_indexed_events,
@@ -34,7 +33,9 @@ from tests.integration.helpers import (
     get_k8s_service_address,
     get_leader,
     get_unit_ip,
+    get_units,
     get_wazuh_ip,
+    model_name,
     provision_rsyslog_certificates,
     refresh_wazuh_indices,
     send_syslog_over_tls,
@@ -42,6 +43,7 @@ from tests.integration.helpers import (
 )
 
 logger = logging.getLogger(__name__)
+WAIT_TIMEOUT = 1400
 
 CHARMCRAFT = yaml.safe_load(Path("./charmcraft.yaml").read_text(encoding="utf-8"))
 APP_NAME = CHARMCRAFT["name"]
@@ -51,18 +53,39 @@ PEBBLE = f"PEBBLE_SOCKET={PEBBLE_SOCKET} /charm/bin/pebble"
 PEBBLE_EXEC = f"PEBBLE_SOCKET={PEBBLE_SOCKET} /charm/bin/pebble exec"
 
 
-@pytest.mark.abort_on_fail
-async def test_api(model: Model, application: Application, traefik: Application):
+def wait_all_active(juju: jubilant.Juju, *apps: str) -> None:
+    """Wait for the applications to be active and idle."""
+    juju.wait(
+        lambda status: all_active_and_idle(status, *apps),
+        error=lambda status: jubilant.any_error(status, *apps),
+        delay=5,
+        timeout=WAIT_TIMEOUT,
+    )
+
+
+def delete_pod_and_wait(juju: jubilant.Juju, unit: str, application: str) -> None:
+    """Delete the pod of a unit and wait for the replacement to be ready and active."""
+    namespace = model_name(juju)
+    pod_name = unit.replace("/", "-")
+    sh.kubectl.delete.pod(pod_name, namespace=namespace)
+    sh.kubectl.wait(
+        f"pod/{pod_name}",
+        "--for=condition=Ready",
+        namespace=namespace,
+        timeout="10m",
+    )
+    wait_all_active(juju, application)
+
+
+def test_api(juju: jubilant.Juju, application: str, traefik: str):
     """
     Arrange: deploy the charm together with related charms.
     Act: do nothing.
     Assert: the default credentials are no longer valid for the API.
     """
-    await model.wait_for_idle(
-        apps=[application.name, traefik.name], status="active", timeout=1200, idle_period=20
-    )
+    wait_all_active(juju, application, traefik)
 
-    traefik_ip = await get_k8s_service_address(model, "traefik-k8s-lb")
+    traefik_ip = get_k8s_service_address(juju, "traefik-k8s-lb")
     response = requests.get(  # nosec
         f"https://{traefik_ip}:{wazuh.API_PORT}/security/user/authenticate",
         auth=("wazuh", state.WAZUH_USERS["wazuh"]["default_password"]),
@@ -73,64 +96,51 @@ async def test_api(model: Model, application: Application, traefik: Application)
     assert response.status_code == 401, response.content
 
 
-@pytest.mark.abort_on_fail
-async def test_clustering_ok(model: Model, application: Application, traefik: Application):
+def test_clustering_ok(juju: jubilant.Juju, application: str, traefik: str):
     """
     Arrange: deploy the charm together with related charms.
     Act: scale up to two units.
     Assert: the clustering config is valid.
     """
-    await application.scale(2)
-    await model.wait_for_idle(apps=[application.name, traefik.name], status="active", timeout=1400)
-    wazuh_unit = application.units[0]  # type: ignore
-    action = await wazuh_unit.run(
-        f"{PEBBLE_EXEC} -- /var/ossec/bin/cluster_control -l", timeout=10
+    missing_units = 2 - len(get_units(juju, application))
+    if missing_units > 0:
+        juju.add_unit(application, num_units=missing_units)
+    wait_all_active(juju, application, traefik)
+    wazuh_unit = get_units(juju, application)[0]
+    task = juju.exec(
+        f"{PEBBLE_EXEC} -- /var/ossec/bin/cluster_control -l", unit=wazuh_unit, wait=10
     )
-    await action.wait()
-    code = action.results.get("return-code")
-    stdout = action.results.get("stdout")
-    stderr = action.results.get("stderr")
-    assert code == 0, f"cluster test for unit 0 failed with code {code}: {stderr or stdout}"
-    assert "master" in stdout, stdout
-    assert "worker" in stdout, stdout
+    assert "master" in task.stdout, task.stdout
+    assert "worker" in task.stdout, task.stdout
 
-    action = await wazuh_unit.run(
-        f"{PEBBLE_EXEC} -- /var/ossec/bin/cluster_control -i", timeout=10
+    task = juju.exec(
+        f"{PEBBLE_EXEC} -- /var/ossec/bin/cluster_control -i", unit=wazuh_unit, wait=10
     )
-    await action.wait()
-    code = action.results.get("return-code")
-    stdout = action.results.get("stdout")
-    stderr = action.results.get("stderr")
-    assert code == 0, f"cluster test for unit 0 failed with code {code}: {stderr or stdout}"
-    assert "connected nodes (1)" in stdout, stdout
-    assert "wazuh-server-1" in stdout, stdout
+    assert "connected nodes (1)" in task.stdout, task.stdout
+    assert "wazuh-server-1" in task.stdout, task.stdout
 
 
-@pytest.mark.abort_on_fail
-async def test_cluster_api_credentials(
-    model: Model, application: Application, traefik: Application
-):
+def test_cluster_api_credentials(juju: jubilant.Juju, application: str, traefik: str):
     """
     Arrange: NA, leverage prior test's arrangement.
     Act: retrieve leader-created API credentials, test against leader and non-leader API.
     Assert: the API credentials are valid.
     """
-    await model.wait_for_idle(apps=[application.name, traefik.name], status="active", timeout=1400)
+    wait_all_active(juju, application, traefik)
 
-    wazuh_leader = await get_leader(application)
-    credentials = await get_api_credentials(wazuh_leader)
+    wazuh_leader = get_leader(juju, application)
+    credentials = get_api_credentials(juju, wazuh_leader)
     password = credentials["wazuh"]
 
-    for unit in application.units:
-        ip = await get_unit_ip(unit)
-        logger.info("Attempting auth with Wazuh API on unit %s (IP %s)", unit.name, ip)
+    for unit in get_units(juju, application):
+        ip = get_unit_ip(juju, unit)
+        logger.info("Attempting auth with Wazuh API on unit %s (IP %s)", unit, ip)
         response = authenticate_wazuh_api(ip, "wazuh", password)
-        assert response.status_code == 200, f"Wazuh API authentication failed for {unit.name}."
-        logger.info("Successfully authenticated to API on unit %s", unit.name)
+        assert response.status_code == 200, f"Wazuh API authentication failed for {unit}."
+        logger.info("Successfully authenticated to API on unit %s", unit)
 
 
-@pytest.mark.abort_on_fail
-async def test_rsyslog_invalid_server_ca(application: Application):
+def test_rsyslog_invalid_server_ca(juju: jubilant.Juju, application: str):
     """
     Arrange: a working Wazuh deployment with a CA not matching the client CA
     Act: send a syslog message over tls
@@ -138,10 +148,10 @@ async def test_rsyslog_invalid_server_ca(application: Application):
     """
     assert application
     ca_cert = (Path(__file__).parent / "certs/ca.crt").read_text()
-    wazuh_ip = await get_wazuh_ip(application.model.name)
+    wazuh_ip = get_wazuh_ip(juju)
 
     with pytest.raises(ssl.SSLCertVerificationError):
-        await send_syslog_over_tls("test", host=wazuh_ip, server_ca=ca_cert, valid_cn=True)
+        send_syslog_over_tls("test", host=wazuh_ip, server_ca=ca_cert, valid_cn=True)
 
 
 @pytest.mark.parametrize(
@@ -151,9 +161,10 @@ async def test_rsyslog_invalid_server_ca(application: Application):
         pytest.param(False, False, id="invalid"),
     ],
 )
-async def test_rsyslog_client_cn(
-    application: Application,
-    traefik: Application,
+def test_rsyslog_client_cn(
+    juju: jubilant.Juju,
+    application: str,
+    traefik: str,
     rsyslog_ca: RsyslogCertificateAuthority,
     valid_cn: bool,
     expect_logs: bool,
@@ -163,46 +174,40 @@ async def test_rsyslog_client_cn(
     Act: send a syslog message over tls (with or without a valid CN)
     Assert: the message appears in the log only if the CN is valid
     """
-    controller = await application.model.get_controller()
-    model_url = f"{controller.controller_name}:{application.model.name}"
-    if len(application.units) < 2:
-        await application.scale(2)
+    missing_units = 2 - len(get_units(juju, application))
+    if missing_units > 0:
+        juju.add_unit(application, num_units=missing_units)
         # The new unit requests its own rsyslog certificate; provide it before waiting active.
-        await provision_rsyslog_certificates(model_url, rsyslog_ca)
-        await application.model.wait_for_idle(
-            apps=[application.name, traefik.name], status="active", timeout=1400
-        )
+        provision_rsyslog_certificates(juju, rsyslog_ca)
+        wait_all_active(juju, application, traefik)
     server_ca_cert = rsyslog_ca.root_certificate
-    wazuh_ip = await get_wazuh_ip(model_url)
+    wazuh_ip = get_wazuh_ip(juju)
 
     needle = secrets.token_hex()
-    sent = await send_syslog_over_tls(
-        needle, host=wazuh_ip, server_ca=server_ca_cert, valid_cn=valid_cn
-    )
+    sent = send_syslog_over_tls(needle, host=wazuh_ip, server_ca=server_ca_cert, valid_cn=valid_cn)
     assert sent, "Log was not sent."
 
-    sent = await send_syslog_over_tls(
-        needle, host=wazuh_ip, server_ca=server_ca_cert, valid_cn=valid_cn
-    )
+    sent = send_syslog_over_tls(needle, host=wazuh_ip, server_ca=server_ca_cert, valid_cn=valid_cn)
     assert sent, "Log was not sent."
     log_timeout = 15.0 if expect_logs else 0.0
-    found_0 = await found_in_logs(
-        needle, application.model.name, application.units[0].name, timeout=log_timeout
-    )
-    found_1 = await found_in_logs(
-        needle, application.model.name, application.units[1].name, timeout=log_timeout
-    )
+    units = get_units(juju, application)
+    found_0 = found_in_logs(juju, needle, units[0], timeout=log_timeout)
+    found_1 = found_in_logs(juju, needle, units[1], timeout=log_timeout)
 
     found = found_0 or found_1
     assert found is expect_logs, f"Found logs={found}, while expected logs={expect_logs}"
 
 
-@pytest.mark.abort_on_fail
-async def test_opencti_integration(
-    any_opencti: Application,
-    application: Application,
-    ops_test: OpsTest,
-):
+def _relation_application_data(juju: jubilant.Juju, unit: str, endpoint: str) -> dict:
+    """Return the application data of the relation on an endpoint, from `juju show-unit`."""
+    unit_data = yaml.safe_load(juju.cli("show-unit", unit))
+    for relation in unit_data[unit]["relation-info"]:
+        if relation["endpoint"] == endpoint:
+            return relation["application-data"]
+    return {}
+
+
+def test_opencti_integration(juju: jubilant.Juju, any_opencti: str, application: str):
     """
     Arrange: A working Wazuh deployment integrated with OpenCTI any-charm.
     Act: Get the unit data for both wazuh-server and any-opencti charms.
@@ -211,32 +216,22 @@ async def test_opencti_integration(
     assert any_opencti
     assert application
 
-    app_data = {}
-    any_opencti_name = any_opencti.units[0].name
-    _, result, _ = await ops_test.juju("show-unit", any_opencti_name)
-    opencti_unit_data = yaml.safe_load(result)
-    for relation in opencti_unit_data[any_opencti_name]["relation-info"]:
-        if relation["endpoint"] == "require-opencti-connector":
-            app_data = relation["application-data"]
+    any_opencti_unit = get_units(juju, any_opencti)[0]
+    app_data = _relation_application_data(juju, any_opencti_unit, "require-opencti-connector")
     for key in ["connector_charm_name", "connector_type"]:
         assert key in app_data, f"Missing key in app data: {key}"
 
-    wazuh_server_name = application.units[0].name
-    _, result, _ = await ops_test.juju("show-unit", wazuh_server_name)
-    wazuh_server_unit_data = yaml.safe_load(result)
-    for relation in wazuh_server_unit_data[wazuh_server_name]["relation-info"]:
-        if relation["endpoint"] == "opencti-connector":
-            app_data = relation["application-data"]
+    wazuh_server_unit = get_units(juju, application)[0]
+    app_data = _relation_application_data(juju, wazuh_server_unit, "opencti-connector")
     for key in ["opencti_url", "opencti_token"]:
         assert key in app_data, f"Missing key in app data: {key}"
 
 
-@pytest.mark.abort_on_fail
-async def test_filebeat_credentials(
-    model: Model,
-    machine_model: Model,
-    application: Application,
-    opensearch_provider: Application,
+def test_filebeat_credentials(
+    juju: jubilant.Juju,
+    machine_juju: jubilant.Juju,
+    application: str,
+    opensearch_provider: str,
 ):
     """
     Arrange: A working Wazuh deployment integrated with the Wazuh indexer.
@@ -245,58 +240,53 @@ async def test_filebeat_credentials(
     """
     assert application
 
-    await model.wait_for_idle(apps=[application.name], status="active", timeout=1400)
-    await machine_model.wait_for_idle(
-        apps=[opensearch_provider.name], status="active", timeout=1400
+    wait_all_active(juju, application)
+    machine_juju.wait(
+        lambda status: jubilant.all_active(status, opensearch_provider),
+        error=lambda status: jubilant.any_error(status, opensearch_provider),
+        timeout=WAIT_TIMEOUT,
     )
-    wazuh_unit = application.units[0]  # type: ignore
-    action = await wazuh_unit.run(f"{PEBBLE_EXEC} -- /usr/bin/filebeat test output", timeout=10)
-    await action.wait()
-    code = action.results.get("return-code")
-    stdout = action.results.get("stdout")
-    stderr = action.results.get("stderr")
-    assert code == 0, f"filebeat output test failed with code {code}: {stderr or stdout}"
+    wazuh_unit = get_units(juju, application)[0]
+    task = juju.exec(f"{PEBBLE_EXEC} -- /usr/bin/filebeat test output", unit=wazuh_unit, wait=10)
+    logger.info("filebeat output test: %s", task.stdout)
 
 
-@pytest.mark.abort_on_fail
-async def test_filebeat_does_not_replay_events_across_pod_restart(
-    model: Model,
-    application: Application,
-    opensearch_provider: Application,
+def test_filebeat_does_not_replay_events_across_pod_restart(
+    juju: jubilant.Juju,
+    machine_juju: jubilant.Juju,
+    application: str,
+    opensearch_provider: str,
 ):
     """
     Arrange: append a unique alert and wait for Indexer to contain one document.
     Act: delete the Kubernetes pod and wait for the replacement to become ready.
     Assert: new events are ingested and the original event is not indexed again.
     """
-    unit = application.units[0]
-    indexer_unit = opensearch_provider.units[0]
-    password_action = await indexer_unit.run_action("get-password", username="admin")
-    await password_action.wait()
-    indexer_password = password_action.results.get("password")
-    assert indexer_password, password_action.results
+    unit = get_units(juju, application)[0]
+    indexer_unit = get_units(machine_juju, opensearch_provider)[0]
+    password_task = machine_juju.run(indexer_unit, "get-password", {"username": "admin"})
+    indexer_password = password_task.results.get("password")
+    assert indexer_password, password_task.results
 
-    indexer_address = await indexer_unit.get_public_address()
+    indexer_address = (
+        machine_juju.status().apps[opensearch_provider].units[indexer_unit].public_address
+    )
     assert indexer_address
     indexer_host = f"[{indexer_address}]" if ":" in indexer_address else indexer_address
     indexer_endpoint = f"https://{indexer_host}:9200"
 
     logger.info("Filebeat checkpoint 1: output and service are ready before ingestion")
-    action = await unit.run(f"{PEBBLE} services filebeat", timeout=10)
-    await action.wait()
-    assert action.results.get("return-code") == 0, action.results
-    assert "active" in (action.results.get("stdout") or ""), action.results
+    task = juju.exec(f"{PEBBLE} services filebeat", unit=unit, wait=10)
+    assert "active" in task.stdout, task.stdout
 
     original_event = secrets.token_hex()
     assert count_indexed_events(indexer_endpoint, indexer_password, original_event) == 0
-    await append_wazuh_alert(unit, original_event)
+    append_wazuh_alert(juju, unit, original_event)
     logger.info("Filebeat checkpoint 2: original event is present in alerts.json")
     try:
-        original_count = await wait_for_indexed_event(
-            indexer_endpoint, indexer_password, original_event
-        )
+        original_count = wait_for_indexed_event(indexer_endpoint, indexer_password, original_event)
     except RetryError:
-        diagnostics = await filebeat_diagnostics(unit, original_event)
+        diagnostics = filebeat_diagnostics(juju, unit, original_event)
         pytest.fail(
             f"Filebeat checkpoint 3 failed: original event was not indexed\n{diagnostics}",
             pytrace=False,
@@ -304,38 +294,21 @@ async def test_filebeat_does_not_replay_events_across_pod_restart(
     assert original_count == 1
     logger.info("Filebeat checkpoint 3: original event is indexed exactly once")
 
-    pod_name = unit.name.replace("/", "-")
-    sh.kubectl.delete.pod(pod_name, namespace=model.name)
-    sh.kubectl.wait(
-        f"pod/{pod_name}",
-        "--for=condition=Ready",
-        namespace=model.name,
-        timeout="10m",
-    )
-    await model.wait_for_idle(
-        apps=[application.name],
-        status="active",
-        raise_on_error=True,
-        timeout=1400,
-    )
+    delete_pod_and_wait(juju, unit, application)
     logger.info("Filebeat checkpoint 4: replacement pod is ready and workload is active")
 
-    unit = application.units[0]
-    action = await unit.run(f"{PEBBLE} services filebeat", timeout=10)
-    await action.wait()
-    assert action.results.get("return-code") == 0, action.results.get("stderr")
-    assert "filebeat" in (action.results.get("stdout") or "")
-    assert "active" in (action.results.get("stdout") or "")
+    unit = get_units(juju, application)[0]
+    task = juju.exec(f"{PEBBLE} services filebeat", unit=unit, wait=10)
+    assert "filebeat" in task.stdout
+    assert "active" in task.stdout
 
     resumed_event = secrets.token_hex()
-    await append_wazuh_alert(unit, resumed_event)
+    append_wazuh_alert(juju, unit, resumed_event)
     logger.info("Filebeat checkpoint 5: resumed event is present in alerts.json")
     try:
-        resumed_count = await wait_for_indexed_event(
-            indexer_endpoint, indexer_password, resumed_event
-        )
+        resumed_count = wait_for_indexed_event(indexer_endpoint, indexer_password, resumed_event)
     except RetryError:
-        diagnostics = await filebeat_diagnostics(unit, resumed_event)
+        diagnostics = filebeat_diagnostics(juju, unit, resumed_event)
         pytest.fail(
             f"Filebeat checkpoint 6 failed: resumed event was not indexed\n{diagnostics}",
             pytrace=False,
@@ -347,8 +320,7 @@ async def test_filebeat_does_not_replay_events_across_pod_restart(
     logger.info("Filebeat checkpoint 7: original event was not replayed")
 
 
-@pytest.mark.abort_on_fail
-async def test_rsyslog_full_chain_written(application: Application):
+def test_rsyslog_full_chain_written(juju: jubilant.Juju, application: str):
     """
     Arrange: a Wazuh deployment whose rsyslog certificate is issued from a 3-tier chain
         (leaf -> intermediate -> root).
@@ -358,44 +330,29 @@ async def test_rsyslog_full_chain_written(application: Application):
     That the served chain actually validates against the root (i.e. the intermediate is
     presented) is covered by test_rsyslog_client_cn, which trusts only the root CA.
     """
-    wazuh_unit = application.units[0]
-    action = await wazuh_unit.run(f"{PEBBLE_EXEC} -- cat /etc/rsyslog.d/certs/certificate.pem")
-    await action.wait()
-    certificate_count = (action.results.get("stdout") or "").count("-----BEGIN CERTIFICATE-----")
+    wazuh_unit = get_units(juju, application)[0]
+    task = juju.exec(f"{PEBBLE_EXEC} -- cat /etc/rsyslog.d/certs/certificate.pem", unit=wazuh_unit)
+    certificate_count = task.stdout.count("-----BEGIN CERTIFICATE-----")
     assert certificate_count >= 3, f"Expected the full chain, found {certificate_count}"
 
 
-@pytest.mark.abort_on_fail
-async def test_api_credentials_survive_pod_restart(model: Model, application: Application):
+def test_api_credentials_survive_pod_restart(juju: jubilant.Juju, application: str):
     """
     Arrange: a deployed Wazuh with previously-rotated API credentials in the secret.
     Act: force-delete the pod and wait for the replacement to become ready.
     Assert: the credentials in the Juju secret are unchanged, the secret revision is
         unchanged, and the credentials still authenticate against the API.
     """
-    leader = await get_leader(application)
+    leader = get_leader(juju, application)
 
-    credentials_before = await get_api_credentials(leader)
-    revision_before = await get_api_credentials_revision(model)
+    credentials_before = get_api_credentials(juju, leader)
+    revision_before = get_api_credentials_revision(juju)
     assert credentials_before, "Expected API credentials secret to be present"
 
-    pod_name = leader.name.replace("/", "-")
-    sh.kubectl.delete.pod(pod_name, namespace=model.name)
-    sh.kubectl.wait(
-        f"pod/{pod_name}",
-        "--for=condition=Ready",
-        namespace=model.name,
-        timeout="10m",
-    )
-    await model.wait_for_idle(
-        apps=[application.name],
-        status="active",
-        raise_on_error=True,
-        timeout=1400,
-    )
+    delete_pod_and_wait(juju, leader, application)
 
-    credentials_after = await get_api_credentials(leader)
-    revision_after = await get_api_credentials_revision(model)
+    credentials_after = get_api_credentials(juju, leader)
+    revision_after = get_api_credentials_revision(juju)
     assert credentials_after, "Expected API credentials secret to still be present"
 
     assert credentials_before == credentials_after, (
@@ -407,7 +364,7 @@ async def test_api_credentials_survive_pod_restart(model: Model, application: Ap
         f"Before: {revision_before}, after: {revision_after}"
     )
 
-    api_ip = await get_unit_ip(leader)
+    api_ip = get_unit_ip(juju, leader)
     for username, password in credentials_after.items():
         response = authenticate_wazuh_api(api_ip, username, password)
         assert response.status_code == 200, (
