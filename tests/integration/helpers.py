@@ -497,8 +497,8 @@ class RsyslogCertificateAuthority:
             True,
         )
         self.root_certificate = _pem(root)
-        # Issuer-first (root then intermediate): the order manual-tls-certificates validates.
-        self.ca_chain_pem = _pem(root) + _pem(self._intermediate)
+        # Leaf-to-root order (intermediate then root): the order manual-tls-certificates validates.
+        self.ca_chain_pem = _pem(self._intermediate) + _pem(root)
 
     def sign_csr(self, csr_pem: str) -> str:
         csr = x509.load_pem_x509_csr(csr_pem.encode())
