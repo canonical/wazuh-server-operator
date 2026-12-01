@@ -82,13 +82,12 @@ class CertificatesObserver(Object):
         private_key = ""
         try:
             secret = self._charm.model.get_secret(label=label)
-            content = secret.get_content()
-            if self._charm.unit.is_leader() and (not content or renew):
+            content = secret.get_content(refresh=True)
+            if self._charm.unit.is_leader() and (not content.get("key") or renew):
                 private_key = certificates.generate_private_key().decode()
                 content["key"] = private_key
-                if dict(secret.get_content(refresh=True)) != content:
-                    secret.set_content(content=content)
-            private_key = secret.get_content().get("key", "")
+                secret.set_content(content=content)
+            private_key = content.get("key", "")
         except ops.SecretNotFoundError:
             if self._charm.unit.is_leader():
                 logger.debug("Secret for private key not found. One will be generated.")
@@ -134,31 +133,25 @@ class CertificatesObserver(Object):
 
         Returns: the certificate signing request.
         """
-        csr = None
         try:
             secret = self._charm.model.get_secret(label=label)
-            content = secret.get_content()
-            if "csr" not in content or renew:
-                csr = certificates.generate_csr(
-                    private_key=self._get_private_key(label=label, renew=False).encode(),
-                    subject=subject,
-                    **_subject_alternative_names(subject),
-                )
-            else:
-                csr = content.get("csr").encode("utf-8")
+            content = secret.get_content(refresh=True)
         except ops.SecretNotFoundError:
-            logger.debug("Secret for private key not found. One will be generated.")
-            csr = certificates.generate_csr(
-                private_key=self._get_private_key(label=label, renew=False).encode(),
-                subject=subject,
-                **_subject_alternative_names(subject),
-            )
-        # Private key generation will add the secret when called by the first time
+            content = {}
+        if content.get("csr") and (not renew or not self._charm.unit.is_leader()):
+            return content["csr"].encode("utf-8")
+        if not self._charm.unit.is_leader():
+            raise IncompleteStateError("Waiting for leader to generate a certificate request.")
+        csr = certificates.generate_csr(
+            private_key=self._get_private_key(label=label, renew=False).encode(),
+            subject=subject,
+            **_subject_alternative_names(subject),
+        )
+        # Private key generation adds the secret on the first call.
         secret = self._charm.model.get_secret(label=label)
-        content = secret.get_content()
+        content = secret.get_content(refresh=True)
         content["csr"] = csr.decode("utf-8")
-        if dict(secret.get_content(refresh=True)) != content:
-            secret.set_content(content=content)
+        secret.set_content(content=content)
         return csr
 
     def _on_certificates_relation_joined(self, event: ops.RelationJoinedEvent) -> None:
