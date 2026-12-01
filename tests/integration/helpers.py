@@ -34,6 +34,8 @@ import wazuh
 
 logger = logging.getLogger(__name__)
 
+PEBBLE_EXEC = "PEBBLE_SOCKET=/charm/containers/wazuh-server/pebble.socket /charm/bin/pebble exec"
+
 
 def model_name(juju: jubilant.Juju) -> str:
     """Return the model name of a Jubilant instance without its controller prefix.
@@ -440,14 +442,14 @@ def found_in_logs(juju: jubilant.Juju, pattern: str, unit_name: str, timeout: fl
     deadline = time.monotonic() + timeout
     while True:
         try:
-            juju.ssh(
-                unit_name,
-                f"grep -F -- {pattern} /var/log/collectors/rsyslog/rsyslog.log",
-                container="wazuh-server",
+            juju.exec(
+                f"{PEBBLE_EXEC} -- grep -F -- {pattern} /var/log/collectors/rsyslog/rsyslog.log",
+                unit=unit_name,
+                wait=30,
             )
             return True
-        except jubilant.CLIError as exc:
-            if exc.returncode != 1:
+        except jubilant.TaskError as exc:
+            if exc.task.return_code != 1:
                 raise
             remaining = deadline - time.monotonic()
             if remaining <= 0:
