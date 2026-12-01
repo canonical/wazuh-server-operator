@@ -23,7 +23,15 @@ from cryptography.x509.oid import NameOID
 from juju.application import Application
 from juju.model import Model
 from juju.unit import Unit
-from tenacity import retry, retry_if_result, stop_after_delay, wait_fixed
+from tenacity import (
+    RetryCallState,
+    retry,
+    retry_if_exception_type,
+    retry_if_result,
+    stop_after_delay,
+    wait_exponential,
+    wait_fixed,
+)
 
 import state
 import wazuh
@@ -64,7 +72,7 @@ async def get_api_credentials(unit: Unit) -> dict[str, str]:
     credentials: dict[str, str] = {}
     for username in state.WAZUH_USERS:
         action = await unit.run(
-            f"secret-get --label {state.WAZUH_API_CREDENTIAL_SECRET_LABEL} | "
+            f"secret-get --refresh --label {state.WAZUH_API_CREDENTIAL_SECRET_LABEL} | "
             f"grep -oP '{username}: \\K.*'",
             timeout=10,
         )
@@ -97,13 +105,43 @@ async def get_api_credentials_revision(model: Model) -> int:
     raise AssertionError(f"Secret with label {state.WAZUH_API_CREDENTIAL_SECRET_LABEL} not found")
 
 
+API_AUTH_TIMEOUT = 180
+
+
+def _raise_api_auth_failure(retry_state: RetryCallState) -> requests.Response:
+    """Raise an assertion error describing why the API authentication never succeeded.
+
+    Args:
+        retry_state: the tenacity state of the exhausted retries.
+
+    Raises:
+        AssertionError: always, with the last status code or exception.
+    """
+    outcome = retry_state.outcome
+    if outcome is None or outcome.failed:
+        last = f"exception {outcome.exception()!r}" if outcome else "no attempt"
+    else:
+        last = f"status {outcome.result().status_code}"
+    raise AssertionError(
+        f"Wazuh API authentication did not succeed after {retry_state.attempt_number} "
+        f"attempts ({API_AUTH_TIMEOUT}s); last result: {last}"
+    )
+
+
 @retry(
-    retry=retry_if_result(lambda response: response.status_code != 200),
-    stop=stop_after_delay(10),
-    wait=wait_fixed(1),
+    retry=(
+        retry_if_exception_type(requests.exceptions.RequestException)
+        | retry_if_result(lambda response: response.status_code != 200)
+    ),
+    stop=stop_after_delay(API_AUTH_TIMEOUT),
+    wait=wait_exponential(multiplier=1, min=1, max=10),
+    retry_error_callback=_raise_api_auth_failure,
 )
 def authenticate_wazuh_api(api_ip: str, username: str, password: str) -> requests.Response:
     """Authenticate against the Wazuh API, retrying until it succeeds or times out.
+
+    The API can refuse connections or reject requests while Wazuh restarts, so both
+    connection errors and non-200 responses are retried.
 
     Args:
         api_ip: the IP address of the Wazuh API.
@@ -119,6 +157,28 @@ def authenticate_wazuh_api(api_ip: str, username: str, password: str) -> request
         timeout=10,
         verify=False,
     )
+
+
+async def get_unit_ip(unit: Unit) -> str:
+    """Return the pod IP address of a unit.
+
+    Args:
+        unit: the unit.
+
+    Returns:
+        the IPv4 address of the unit's eth0 interface.
+
+    Raises:
+        AssertionError: if the address cannot be determined.
+    """
+    action = await unit.run("ip -o -4 addr show dev eth0 | grep -oP 'inet \\K[^/]+'", timeout=10)
+    await action.wait()
+    code = action.results.get("return-code")
+    stdout = action.results.get("stdout")
+    assert code == 0 and stdout, (
+        f"Failed to get IP of unit {unit.name}: {action.results.get('stderr') or stdout}"
+    )
+    return stdout.strip()
 
 
 async def append_wazuh_alert(unit: Unit, event_token: str) -> None:
