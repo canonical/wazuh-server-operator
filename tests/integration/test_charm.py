@@ -23,6 +23,7 @@ import wazuh
 from tests.integration.helpers import (
     RsyslogCertificateAuthority,
     all_active_and_idle,
+    all_units_active,
     append_wazuh_alert,
     authenticate_wazuh_api,
     count_indexed_events,
@@ -242,7 +243,7 @@ def test_filebeat_credentials(
 
     wait_all_active(juju, application)
     machine_juju.wait(
-        lambda status: jubilant.all_active(status, opensearch_provider),
+        lambda status: all_units_active(status, opensearch_provider),
         error=lambda status: jubilant.any_error(status, opensearch_provider),
         timeout=WAIT_TIMEOUT,
     )

@@ -61,6 +61,27 @@ def all_active_and_idle(status: jubilant.Status, *apps: str) -> bool:
     return jubilant.all_active(status, *apps) and jubilant.all_agents_idle(status, *apps)
 
 
+def all_units_active(status: jubilant.Status, *apps: str) -> bool:
+    """Return whether every unit of the applications is active, ignoring the application status.
+
+    The single-node wazuh-indexer reports a blocked application status because of unassigned
+    replica shards, while its unit stays active.
+
+    Args:
+        status: the Juju status.
+        apps: the applications to check.
+
+    Returns:
+        True if all applications have units and all of them are active.
+    """
+    return all(
+        app in status.apps
+        and status.apps[app].units
+        and all(unit.is_active for unit in status.apps[app].units.values())
+        for app in apps
+    )
+
+
 def get_units(juju: jubilant.Juju, app: str) -> list[str]:
     """Return the sorted unit names of an application.
 

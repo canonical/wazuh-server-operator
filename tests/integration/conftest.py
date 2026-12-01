@@ -15,6 +15,7 @@ import pytest_jubilant
 from tests.integration.helpers import (
     RsyslogCertificateAuthority,
     all_active_and_idle,
+    all_units_active,
     configure_single_node,
     provision_rsyslog_certificates,
 )
@@ -231,7 +232,7 @@ def application_fixture(
         timeout=DEPLOY_TIMEOUT,
     )
     machine_juju.wait(
-        lambda status: jubilant.all_active(status, opensearch_provider),
+        lambda status: all_units_active(status, opensearch_provider),
         error=lambda status: jubilant.any_error(status, opensearch_provider),
         timeout=DEPLOY_TIMEOUT,
     )
