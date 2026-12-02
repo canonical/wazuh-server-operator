@@ -95,7 +95,7 @@ known or expected:
 - Network block devices and cloud disks, such as Ceph RBD or cloud provider volumes: the device
   number can change when the volume is re-attached, possibly on a different node. The charm
   handles this case in the same way.
-- Host path storage, such as MicroK8s hostpath: the device number is the one of the host file
+- Host path storage, such as the `microk8s-hostpath` storage class of MicroK8s: the device number is the one of the host file
   system and is stable.
 
 The charm only compensates for a change of the device number. Filebeat still replays alerts if the
