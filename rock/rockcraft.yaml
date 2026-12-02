@@ -57,6 +57,18 @@ parts:
       curl --max-time 60 -o $CRAFT_PART_INSTALL/etc/filebeat/wazuh-template.json https://raw.githubusercontent.com/wazuh/wazuh/v4.8.1/extensions/elasticsearch/7.x/wazuh-template.json
       chmod go+r $CRAFT_PART_INSTALL/etc/filebeat/wazuh-template.json
       craftctl default
+  filebeat-wrapper:
+    plugin: dump
+    source: .
+    organize:
+      filebeat-start.sh: usr/local/bin/filebeat-start
+    stage:
+      - usr/local/bin/filebeat-start
+    permissions:
+      - path: usr/local/bin/filebeat-start
+        owner: 0
+        group: 0
+        mode: "755"
   wazuh:
     plugin: nil
     build-packages:

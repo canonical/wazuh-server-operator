@@ -5,6 +5,7 @@
 
 """Wazuh unit tests."""
 
+import os
 import secrets
 import subprocess  # nosec
 import unittest
@@ -608,11 +609,47 @@ def test_get_version() -> None:
     assert version == "v4.14.10"
 
 
-def test_filebeat_registry_fix_script_rewrites_device_number(tmp_path: Path) -> None:
+FILEBEAT_START_SCRIPT = Path(__file__).parents[2] / "rock" / "filebeat-start.sh"
+
+
+def _run_filebeat_start(
+    tmp_path: Path, registry: Path, logs_dir: Path
+) -> subprocess.CompletedProcess[str]:
+    """Run the Filebeat wrapper with a fake Filebeat binary that prints its arguments.
+
+    Args:
+        tmp_path: temporary directory.
+        registry: Filebeat registry directory.
+        logs_dir: directory whose device number is used.
+
+    Returns:
+        The completed process.
+    """
+    fake_filebeat = tmp_path / "filebeat"
+    fake_filebeat.write_text('#!/bin/sh\necho "started $*"\n', encoding="utf-8")
+    fake_filebeat.chmod(0o755)
+    env = {
+        **os.environ,
+        "FILEBEAT_BIN": str(fake_filebeat),
+        "FILEBEAT_LOGS_DIR": str(logs_dir),
+        "FILEBEAT_REGISTRY_DIR": str(registry),
+        "FILEBEAT_START_DELAY": "0",
+    }
+    return subprocess.run(  # nosec
+        ["sh", str(FILEBEAT_START_SCRIPT), "--path.home", "/home"],
+        check=True,
+        capture_output=True,
+        text=True,
+        env=env,
+    )
+
+
+def test_filebeat_start_rewrites_device_number(tmp_path: Path) -> None:
     """
     arrange: a Filebeat registry referencing a stale device number.
-    act: run the registry fix script.
-    assert: the device number is updated everywhere and the meta file is untouched.
+    act: run the Filebeat wrapper.
+    assert: the device number is updated everywhere, the meta file is untouched and Filebeat
+        is started with the given arguments.
     """
     registry = tmp_path / "registry"
     registry.mkdir()
@@ -623,11 +660,8 @@ def test_filebeat_registry_fix_script_rewrites_device_number(tmp_path: Path) -> 
     (registry / "log.json").write_text(f'{{"op":"set","id":1}}\n{entry}\n', encoding="utf-8")
     (registry / "1.json").write_text(f"[{entry}]", encoding="utf-8")
     (registry / "meta.json").write_text('{"version":"1"}', encoding="utf-8")
-    script = wazuh.FILEBEAT_REGISTRY_FIX_SCRIPT.replace(
-        wazuh.FILEBEAT_REGISTRY_DIR, str(registry)
-    ).replace(wazuh.FILEBEAT_LOGS_DIR, str(tmp_path))
 
-    subprocess.run(["sh", "-c", script], check=True)  # nosec
+    result = _run_filebeat_start(tmp_path, registry, tmp_path)
 
     device = tmp_path.stat().st_dev
     for name in ("log.json", "1.json"):
@@ -636,3 +670,15 @@ def test_filebeat_registry_fix_script_rewrites_device_number(tmp_path: Path) -> 
         assert f'"device":{device}' in content
         assert "1826" not in content
     assert (registry / "meta.json").read_text(encoding="utf-8") == '{"version":"1"}'
+    assert "started --path.home /home" in result.stdout
+
+
+def test_filebeat_start_without_registry(tmp_path: Path) -> None:
+    """
+    arrange: no Filebeat registry and a missing logs directory.
+    act: run the Filebeat wrapper.
+    assert: Filebeat is still started.
+    """
+    result = _run_filebeat_start(tmp_path, tmp_path / "missing", tmp_path / "missing-logs")
+
+    assert "started --path.home /home" in result.stdout

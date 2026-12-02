@@ -10,7 +10,8 @@ Each revision is versioned by the date of the revision.
 
 - Fix Filebeat replaying already indexed alerts after a pod replacement when the logs volume
   is re-attached with a different device number, as happens with the Canonical K8s local
-  storage.
+  storage. The fix is applied by a `filebeat-start` wrapper shipped in the rock, which is
+  linted with shellcheck and shfmt.
 
 ## 2026-12-01
 

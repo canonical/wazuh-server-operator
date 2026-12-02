@@ -80,8 +80,9 @@ The Wazuh server charm mounts [filesystem type storage](https://canonical.com/ju
 Filebeat 7.10 identifies a file by its inode and the device number of the volume holding it. A
 volume can be attached to a replacement pod with a different device number, for example when
 backed by loop devices, which would make Filebeat consider `alerts.json` a new file and replay
-all alerts. Before starting Filebeat, the charm rewrites the device number stored in the Filebeat
-registry to the current device number of `/var/ossec/logs`.
+all alerts. Filebeat is started through the `/usr/local/bin/filebeat-start` wrapper shipped in the
+rock. Before starting Filebeat, it rewrites the device number stored in the Filebeat registry to
+the current device number of `/var/ossec/logs`.
 
 ### Storage considerations
 

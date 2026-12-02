@@ -73,6 +73,20 @@ commands = [
       "all_path",
     ], extend = true },
   ],
+  [
+    "shellcheck",
+    "--shell=sh",
+    "{toxinidir}/rock/filebeat-start.sh",
+  ],
+  [
+    "shfmt",
+    "--diff",
+    "--indent",
+    "4",
+    "--language-dialect",
+    "posix",
+    "{toxinidir}/rock/filebeat-start.sh",
+  ],
 ]
 dependency_groups = [ "lint" ]
 
