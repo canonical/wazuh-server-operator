@@ -14,6 +14,7 @@ from state import CharmBaseWithState, IncompleteStateError
 
 logger = logging.getLogger(__name__)
 RELATION_NAME = "certificates"
+EXTERNAL_HOSTNAME_RELATION_NAME = "ingress"
 SECRET_LABEL = "certificates-secret"  # nosec
 
 
@@ -49,9 +50,12 @@ class CertificatesObserver(Object):
         self.framework.observe(
             self._charm.on.certificates_relation_joined, self._on_certificates_relation_joined
         )
+        # The external hostname comes from the ingress relation and may arrive after the join.
         self.framework.observe(
-            self._charm.on.config_changed, self._on_certificates_relation_joined
+            self._charm.on[EXTERNAL_HOSTNAME_RELATION_NAME].relation_changed,
+            self._on_certificates_relation_joined,
         )
+        # Followers have no event announcing the leader's CSR, so they retry periodically.
         self.framework.observe(self._charm.on.update_status, self._on_certificates_relation_joined)
         self.framework.observe(self.certificates.on.certificate_available, self._charm.reconcile)
         self.framework.observe(

@@ -9,8 +9,9 @@ Each revision is versioned by the date of the revision.
 ## 2026-12-01
 
 - Prevent stale secret revisions from reverting renewed certificate signing requests
-  and blocking the charm after a restart. Only the leader writes keys and CSRs or
-  requests renewal; followers read the latest values and wait for the leader's CSR.
+  and blocking the charm after a restart. Only the leader writes keys and certificate
+  signing requests or requests renewal; followers read the latest values and wait for the
+  leader's certificate signing request.
 
 ## 2026-11-24
 

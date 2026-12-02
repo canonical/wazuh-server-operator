@@ -29,6 +29,8 @@ name: observer-charm
 requires:
   certificates:
     interface: tls-certificates
+  ingress:
+    interface: traefik_route
 """
 
 
@@ -444,31 +446,38 @@ def test_renewal_handlers_do_not_defer(
             request.assert_not_called()
 
 
+@pytest.mark.parametrize("trigger", ["update_status", "ingress_changed"])
 @pytest.mark.parametrize("leader", [False, True])
 def test_initial_request_retries_without_deferral(
-    monkeypatch: pytest.MonkeyPatch, leader: bool
+    monkeypatch: pytest.MonkeyPatch, leader: bool, trigger: str
 ) -> None:
     """
     arrange: a unit cannot request a certificate until the leader's CSR or hostname is ready.
-    act: join the relation, then run update-status once the missing state is available.
+    act: join the relation, then run update-status or change the ingress relation once the
+        missing state is available.
     assert: no event is deferred and the certificate is requested on the later hook.
     """
     relation = Relation(RELATION_NAME, remote_app_name="certificates-provider")
+    ingress = Relation("ingress", remote_app_name="traefik")
     monkeypatch.setattr(
         ObservedCharm, "external_hostname", property(lambda _: None if leader else "host1.example")
     )
     ctx = Context(ObservedCharm, meta=yaml.safe_load(REQUIRER_METADATA), juju_version=JUJU_VERSION)
     output = ctx.run(
-        ctx.on.relation_joined(relation), ScenarioState(leader=leader, relations={relation})
+        ctx.on.relation_joined(relation),
+        ScenarioState(leader=leader, relations={relation, ingress}),
     )
     assert isinstance(output.unit_status, ops.WaitingStatus)
     assert not output.deferred
 
     monkeypatch.setattr(ObservedCharm, "external_hostname", property(lambda _: "host1.example"))
     secret = Secret({"key": "current-key", "csr": "current-csr"}, owner="app", label=SECRET_LABEL)
+    event = (
+        ctx.on.update_status() if trigger == "update_status" else ctx.on.relation_changed(ingress)
+    )
     output = ctx.run(
-        ctx.on.update_status(),
-        ScenarioState(leader=leader, relations={relation}, secrets={secret}),
+        event,
+        ScenarioState(leader=leader, relations={relation, ingress}, secrets={secret}),
     )
     requests = json.loads(
         output.get_relation(relation.id).local_unit_data["certificate_signing_requests"]
