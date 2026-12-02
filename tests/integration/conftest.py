@@ -128,7 +128,7 @@ async def machine_self_signed_certificates_fixture(
         application = await machine_model.deploy(
             app_name,
             application_name=app_name,
-            channel="latest/stable",
+            channel="1/stable",
             config={"ca-common-name": "machine test CA"},
         )
     yield application
