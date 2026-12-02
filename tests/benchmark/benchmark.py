@@ -50,7 +50,7 @@ from juju.model import Model
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 logger = logging.getLogger(__name__)
 
-SELF_SIGNED_CERTS_CHANNEL = "latest/stable"
+SELF_SIGNED_CERTS_CHANNEL = "1/stable"
 TRAEFIK_CHANNEL = "latest/edge"
 TRAEFIK_REVISION = 233
 WAZUH_INDEXER_CHANNEL = "4.14/edge"
