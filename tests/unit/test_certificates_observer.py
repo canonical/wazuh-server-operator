@@ -20,8 +20,6 @@ from ops.testing import State as ScenarioState
 import state
 from certificates_observer import RELATION_NAME, SECRET_LABEL, CertificatesObserver
 
-JUJU_VERSION = "3.6.29"
-
 REQUIRER_METADATA = """
 name: observer-charm
 requires:
@@ -259,7 +257,7 @@ def test_csr_read_uses_latest_revision() -> None:
         owner="app",
         label=SECRET_LABEL,
     )
-    ctx = Context(ObservedCharm, meta=yaml.safe_load(REQUIRER_METADATA), juju_version=JUJU_VERSION)
+    ctx = Context(ObservedCharm, meta=yaml.safe_load(REQUIRER_METADATA))
     with Manager(ctx, ctx.on.start(), ScenarioState(leader=True, secrets={secret})) as manager:
         observer = manager.charm.certificates
         for _ in range(3):
@@ -284,7 +282,7 @@ def test_csr_renewal_preserves_latest_private_key(monkeypatch: pytest.MonkeyPatc
     )
     generate_csr = Mock(return_value=b"renewed-csr")
     monkeypatch.setattr("certificates_observer.certificates.generate_csr", generate_csr)
-    ctx = Context(ObservedCharm, meta=yaml.safe_load(REQUIRER_METADATA), juju_version=JUJU_VERSION)
+    ctx = Context(ObservedCharm, meta=yaml.safe_load(REQUIRER_METADATA))
     with Manager(ctx, ctx.on.start(), ScenarioState(leader=True, secrets={secret})) as manager:
         assert manager.charm.certificates.get_csr(renew=True) == b"renewed-csr"
         output = manager.run()
