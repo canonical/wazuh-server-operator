@@ -5,6 +5,7 @@
 
 """Integration tests."""
 
+import json
 import logging
 import secrets
 import ssl
@@ -204,19 +205,23 @@ def test_rsyslog_client_cn(
 
 
 def _relation_application_data(
-    juju: jubilant.Juju, unit: str, endpoint: str, keys: list[str]
+    juju: jubilant.Juju, unit: str, endpoint: str, remote_app: str, keys: list[str]
 ) -> dict:
-    """Return the application data of the relation on an endpoint, once it holds the keys.
+    """Return the data published by the remote application on a relation, once it holds the keys.
 
-    The data is read from `juju show-unit` and polled, as the charms publish it asynchronously.
+    The data is read with the `relation-get` hook tool and polled, as the charms publish it
+    asynchronously. `juju show-unit` is not used as it reports the application data from the
+    opposite side of the relation in Juju 4 compared to Juju 3.
     """
     deadline = time.monotonic() + RELATION_DATA_TIMEOUT
     while True:
         app_data: dict = {}
-        unit_data = yaml.safe_load(juju.cli("show-unit", unit))
-        for relation in unit_data[unit]["relation-info"]:
-            if relation["endpoint"] == endpoint:
-                app_data = relation.get("application-data") or {}
+        relation_ids = juju.exec(f"relation-ids {endpoint}", unit=unit).stdout.split()
+        for relation_id in relation_ids:
+            task = juju.exec(
+                f"relation-get --app -r {relation_id} - {remote_app} --format json", unit=unit
+            )
+            app_data = json.loads(task.stdout or "{}")
         if all(key in app_data for key in keys) or time.monotonic() >= deadline:
             return app_data
         time.sleep(5)
@@ -234,14 +239,16 @@ def test_opencti_integration(juju: jubilant.Juju, any_opencti: str, application:
     any_opencti_unit = get_units(juju, any_opencti)[0]
     keys = ["connector_charm_name", "connector_type"]
     app_data = _relation_application_data(
-        juju, any_opencti_unit, "require-opencti-connector", keys
+        juju, any_opencti_unit, "require-opencti-connector", application, keys
     )
     for key in keys:
         assert key in app_data, f"Missing key in app data: {key}"
 
     wazuh_server_unit = get_units(juju, application)[0]
     keys = ["opencti_url", "opencti_token"]
-    app_data = _relation_application_data(juju, wazuh_server_unit, "opencti-connector", keys)
+    app_data = _relation_application_data(
+        juju, wazuh_server_unit, "opencti-connector", any_opencti, keys
+    )
     for key in keys:
         assert key in app_data, f"Missing key in app data: {key}"
 

@@ -130,22 +130,23 @@ def get_api_credentials(juju: jubilant.Juju, unit: str) -> dict[str, str]:
     Raises:
         AssertionError: if any user's credential cannot be read from the secret.
     """
-    credentials: dict[str, str] = {}
-    for username in state.WAZUH_USERS:
-        try:
-            task = juju.exec(
-                f"secret-get --refresh --label {state.WAZUH_API_CREDENTIAL_SECRET_LABEL} | "
-                f"grep -oP '{username}: \\K.*'",
-                unit=unit,
-                wait=10,
-            )
-        except jubilant.TaskError as exc:
-            raise AssertionError(
-                f"Failed to read credential for user {username} from the secret: "
-                f"{exc.task.stderr or exc.task.stdout}"
-            ) from exc
-        credentials[username] = task.stdout.strip()
-    return credentials
+    try:
+        task = juju.exec(
+            f"secret-get --refresh --label {state.WAZUH_API_CREDENTIAL_SECRET_LABEL} "
+            "--format json",
+            unit=unit,
+            wait=10,
+        )
+    except jubilant.TaskError as exc:
+        raise AssertionError(
+            f"Failed to read the API credentials secret: {exc.task.stderr or exc.task.stdout}"
+        ) from exc
+    # Parse JSON: the YAML output quotes passwords starting with special characters.
+    content = json.loads(task.stdout)
+    missing = [username for username in state.WAZUH_USERS if not content.get(username)]
+    if missing:
+        raise AssertionError(f"Credentials missing from the secret for users: {missing}")
+    return {username: content[username] for username in state.WAZUH_USERS}
 
 
 def get_api_credentials_revision(juju: jubilant.Juju) -> int:
@@ -520,7 +521,8 @@ class RsyslogCertificateAuthority:
             True,
         )
         self.root_certificate = _pem(root)
-        # Leaf-to-root order (intermediate then root): the order manual-tls-certificates validates.
+        # Issuer chain, ordered intermediate then root. manual-tls-certificates requires the full
+        # chain to be ordered leaf to root, so the signed leaf is prepended when providing it.
         self.ca_chain_pem = _pem(self._intermediate) + _pem(root)
 
     def sign_csr(self, csr_pem: str) -> str:
@@ -549,15 +551,16 @@ def provision_rsyslog_certificates(
         results = juju.run(unit, "get-outstanding-certificate-requests").results
         requests = json.loads(results["result"])
         for request in requests:
+            leaf = ca.sign_csr(request["csr"])
             juju.run(
                 unit,
                 "provide-certificate",
                 {
                     "relation-id": request["relation_id"],
                     "certificate-signing-request": _b64(request["csr"]),
-                    "certificate": _b64(ca.sign_csr(request["csr"])),
+                    "certificate": _b64(leaf),
                     "ca-certificate": _b64(ca.root_certificate),
-                    "ca-chain": _b64(ca.ca_chain_pem),
+                    "ca-chain": _b64(leaf + ca.ca_chain_pem),
                 },
             )
             num_provided += 1
