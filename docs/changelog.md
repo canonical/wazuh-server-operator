@@ -18,6 +18,9 @@ Each revision is versioned by the date of the revision.
 - Add a Juju 4.1/edge integration test suite alongside Juju 3.6.
 - Migrate the integration tests from pytest-operator and python-libjuju to Jubilant
   and pytest-jubilant, which also supports Juju 4.
+- Prevent stale secret revisions from reverting renewed certificate signing requests
+  and blocking the charm after a restart. The certificate signing request is now read
+  from the latest secret revision before being reused.
 
 ## 2026-11-24
 

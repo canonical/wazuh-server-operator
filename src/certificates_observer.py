@@ -137,7 +137,7 @@ class CertificatesObserver(Object):
         csr = None
         try:
             secret = self._charm.model.get_secret(label=label)
-            content = secret.get_content()
+            content = secret.get_content(refresh=True)
             if "csr" not in content or renew:
                 csr = certificates.generate_csr(
                     private_key=self._get_private_key(label=label, renew=False).encode(),

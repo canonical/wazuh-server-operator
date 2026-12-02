@@ -12,11 +12,13 @@ from unittest.mock import MagicMock, Mock
 
 import ops
 import pytest
+import yaml
 from cryptography import x509
-from ops.testing import Harness
+from ops.testing import Context, Harness, Manager, Secret
+from ops.testing import State as ScenarioState
 
 import state
-from certificates_observer import RELATION_NAME, CertificatesObserver
+from certificates_observer import RELATION_NAME, SECRET_LABEL, CertificatesObserver
 
 REQUIRER_METADATA = """
 name: observer-charm
@@ -64,6 +66,11 @@ class ObservedCharm(state.CharmBaseWithState):
 
         Returns: the FQDN for the unit 0.
         """
+        return "host1.example"
+
+    @property
+    def external_hostname(self) -> str:
+        """Return the hostname used for certificate requests."""
         return "host1.example"
 
     @property
@@ -235,6 +242,57 @@ def test_get_csr_renewal_does_not_rotate_private_key() -> None:
 
     assert renewed_csr != original_csr
     assert renewed_key == original_key
+
+
+def test_csr_read_uses_latest_revision() -> None:
+    """
+    arrange: the unit tracks an old revision of the shared key/CSR secret.
+    act: read the CSR.
+    assert: the latest value is returned without creating a secret revision.
+    """
+    latest = {"key": "latest-key", "csr": "renewed-csr"}
+    secret = Secret(
+        tracked_content={"key": "old-key", "csr": "original-csr"},
+        latest_content=latest,
+        owner="app",
+        label=SECRET_LABEL,
+    )
+    ctx = Context(ObservedCharm, meta=yaml.safe_load(REQUIRER_METADATA))
+    with Manager(ctx, ctx.on.start(), ScenarioState(leader=True, secrets={secret})) as manager:
+        observer = manager.charm.certificates
+        for _ in range(3):
+            assert observer.get_csr() == b"renewed-csr"
+        output = manager.run()
+    output_secret = output.get_secret(label=SECRET_LABEL)
+    assert output_secret.latest_content == latest
+    assert output_secret._latest_revision == secret._latest_revision
+
+
+def test_csr_renewal_preserves_latest_private_key(monkeypatch: pytest.MonkeyPatch) -> None:
+    """
+    arrange: the leader tracks an old key and CSR.
+    act: renew the CSR.
+    assert: it is signed with the latest key, which remains unchanged in the output secret.
+    """
+    secret = Secret(
+        tracked_content={"key": "old-key", "csr": "original-csr"},
+        latest_content={"key": "current-key", "csr": "current-csr"},
+        owner="app",
+        label=SECRET_LABEL,
+    )
+    generate_csr = Mock(return_value=b"renewed-csr")
+    monkeypatch.setattr("certificates_observer.certificates.generate_csr", generate_csr)
+    ctx = Context(ObservedCharm, meta=yaml.safe_load(REQUIRER_METADATA))
+    with Manager(ctx, ctx.on.start(), ScenarioState(leader=True, secrets={secret})) as manager:
+        assert manager.charm.certificates.get_csr(renew=True) == b"renewed-csr"
+        output = manager.run()
+    generate_csr.assert_called_once_with(
+        private_key=b"current-key", subject="host1.example", sans_dns=["host1.example"]
+    )
+    assert output.get_secret(label=SECRET_LABEL).latest_content == {
+        "key": "current-key",
+        "csr": "renewed-csr",
+    }
 
 
 @pytest.mark.parametrize(
