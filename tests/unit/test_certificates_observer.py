@@ -27,8 +27,6 @@ name: observer-charm
 requires:
   certificates:
     interface: tls-certificates
-  ingress:
-    interface: traefik_route
 """
 
 
@@ -168,7 +166,7 @@ def test_on_certificate_expired(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(
         harness.charm.certificates,
         "get_csr",
-        lambda renew=False: b"csr" if renew else b"old_csr",
+        lambda renew=False: "csr" if renew else "old_csr",
     )
 
     harness.charm.certificates.certificates.on.certificate_expiring.emit(
@@ -176,8 +174,8 @@ def test_on_certificate_expired(monkeypatch: pytest.MonkeyPatch) -> None:
     )
 
     mock.assert_called_once_with(
-        old_certificate_signing_request=b"old_csr",
-        new_certificate_signing_request=b"csr",
+        old_certificate_signing_request="old_csr",
+        new_certificate_signing_request="csr",
     )
     assert ops.WaitingStatus.name == harness.charm.unit.status.name
 
@@ -201,7 +199,7 @@ def test_on_certificate_invalidated(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(
         harness.charm.certificates,
         "get_csr",
-        lambda renew=False: b"csr" if renew else b"old_csr",
+        lambda renew=False: "csr" if renew else "old_csr",
     )
 
     harness.charm.certificates.certificates.on.certificate_invalidated.emit(
@@ -213,8 +211,8 @@ def test_on_certificate_invalidated(monkeypatch: pytest.MonkeyPatch) -> None:
     )
 
     mock.assert_called_once_with(
-        old_certificate_signing_request=b"old_csr",
-        new_certificate_signing_request=b"csr",
+        old_certificate_signing_request="old_csr",
+        new_certificate_signing_request="csr",
     )
     assert ops.WaitingStatus.name == harness.charm.unit.status.name
 
