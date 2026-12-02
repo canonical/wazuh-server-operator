@@ -157,7 +157,7 @@ async def manual_tls_certificates_fixture(
         application = await model.deploy(
             app_name,
             application_name=app_name,
-            channel="latest/stable",
+            channel="1/stable",
         )
         await model.wait_for_idle(apps=[app_name], status="active", timeout=600)
     yield application
