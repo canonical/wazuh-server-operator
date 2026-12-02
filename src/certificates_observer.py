@@ -14,7 +14,6 @@ from state import CharmBaseWithState, IncompleteStateError
 
 logger = logging.getLogger(__name__)
 RELATION_NAME = "certificates"
-EXTERNAL_HOSTNAME_RELATION_NAME = "ingress"
 SECRET_LABEL = "certificates-secret"  # nosec
 
 
@@ -50,13 +49,6 @@ class CertificatesObserver(Object):
         self.framework.observe(
             self._charm.on.certificates_relation_joined, self._on_certificates_relation_joined
         )
-        # The external hostname comes from the ingress relation and may arrive after the join.
-        self.framework.observe(
-            self._charm.on[EXTERNAL_HOSTNAME_RELATION_NAME].relation_changed,
-            self._on_certificates_relation_joined,
-        )
-        # Followers have no event announcing the leader's CSR, so they retry periodically.
-        self.framework.observe(self._charm.on.update_status, self._on_certificates_relation_joined)
         self.framework.observe(self.certificates.on.certificate_available, self._charm.reconcile)
         self.framework.observe(
             self.certificates.on.certificate_expiring, self._on_certificate_expiring
@@ -195,23 +187,18 @@ class CertificatesObserver(Object):
         content["csr"] = new_csr.decode("utf-8")
         secret.set_content(content=content)
 
-    def _on_certificates_relation_joined(self, _: ops.HookEvent) -> None:
-        """Request a certificate, retrying on later hooks if not yet ready."""
-        if not self._charm.model.get_relation(RELATION_NAME):
-            return
+    def _on_certificates_relation_joined(self, event: ops.RelationJoinedEvent) -> None:
+        """Relation joined event handler."""
         try:
-            csr = self.get_csr()
-            if any(
-                request.csr == csr.decode().strip()
-                for request in self.certificates.get_certificate_signing_requests()
-            ):
-                return
-            self.certificates.request_certificate_creation(certificate_signing_request=csr)
+            self.certificates.request_certificate_creation(
+                certificate_signing_request=self.get_csr()
+            )
             self._charm.unit.status = ops.WaitingStatus(
                 "Certificates do not exist. Waiting for new certificates to be issued."
             )
         except IncompleteStateError:
             self._charm.unit.status = ops.WaitingStatus("Charm not ready to make a CSR.")
+            event.defer()
 
     def _on_certificates_relation_broken(self, _: ops.RelationBrokenEvent) -> None:
         """Relation broken event handler."""
@@ -240,6 +227,7 @@ class CertificatesObserver(Object):
                 self._charm.unit.status = ops.WaitingStatus(
                     "Charm not ready to renew expiring certificate."
                 )
+                event.defer()
 
     def _on_certificate_invalidated(self, event: certificates.CertificateInvalidatedEvent) -> None:
         """Certificate invalidated event handler.
@@ -260,3 +248,4 @@ class CertificatesObserver(Object):
                 self._charm.unit.status = ops.WaitingStatus(
                     "Charm not ready to renew the certificate."
                 )
+                event.defer()

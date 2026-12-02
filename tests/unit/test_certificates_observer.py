@@ -6,9 +6,7 @@
 
 """Certificates observer unit tests."""
 
-import dataclasses
 import ipaddress
-import json
 import secrets
 from unittest.mock import Mock
 
@@ -16,7 +14,7 @@ import ops
 import pytest
 import yaml
 from cryptography import x509
-from ops.testing import Context, Harness, Manager, Relation, Secret
+from ops.testing import Context, Harness, Manager, Secret
 from ops.testing import State as ScenarioState
 
 import state
@@ -420,74 +418,6 @@ def test_non_leader_waits_for_missing_private_key(content: dict[str, str] | None
             manager.charm.certificates.get_private_key()
         output = manager.run()
     assert output.secrets == shared_secrets
-
-
-@pytest.mark.parametrize("handler", ["_on_certificate_expiring", "_on_certificate_invalidated"])
-@pytest.mark.parametrize("leader", [False, True])
-def test_renewal_handlers_do_not_defer(
-    monkeypatch: pytest.MonkeyPatch, handler: str, leader: bool
-) -> None:
-    """
-    arrange: a follower or a leader not ready to renew receives a renewal event.
-    act: handle the event.
-    assert: followers do not request renewal; unready leaders wait without deferring.
-    """
-    ctx = Context(ObservedCharm, meta=yaml.safe_load(REQUIRER_METADATA), juju_version=JUJU_VERSION)
-    with Manager(ctx, ctx.on.start(), ScenarioState(leader=leader)) as manager:
-        request = Mock(side_effect=state.IncompleteStateError("Not ready"))
-        monkeypatch.setattr(manager.charm.certificates, "_request_certificate_renewal", request)
-        event = Mock(certificate="certificate")
-        getattr(manager.charm.certificates, handler)(event)
-        event.defer.assert_not_called()
-        if leader:
-            request.assert_called_once()
-            assert isinstance(manager.charm.unit.status, ops.WaitingStatus)
-        else:
-            request.assert_not_called()
-
-
-@pytest.mark.parametrize("trigger", ["update_status", "ingress_changed"])
-@pytest.mark.parametrize("leader", [False, True])
-def test_initial_request_retries_without_deferral(
-    monkeypatch: pytest.MonkeyPatch, leader: bool, trigger: str
-) -> None:
-    """
-    arrange: a unit cannot request a certificate until the leader's CSR or hostname is ready.
-    act: join the relation, then run update-status or change the ingress relation once the
-        missing state is available.
-    assert: no event is deferred and the certificate is requested on the later hook.
-    """
-    relation = Relation(RELATION_NAME, remote_app_name="certificates-provider")
-    ingress = Relation("ingress", remote_app_name="traefik")
-    monkeypatch.setattr(
-        ObservedCharm, "external_hostname", property(lambda _: None if leader else "host1.example")
-    )
-    ctx = Context(ObservedCharm, meta=yaml.safe_load(REQUIRER_METADATA), juju_version=JUJU_VERSION)
-    output = ctx.run(
-        ctx.on.relation_joined(relation),
-        ScenarioState(leader=leader, relations={relation, ingress}),
-    )
-    assert isinstance(output.unit_status, ops.WaitingStatus)
-    assert not output.deferred
-
-    monkeypatch.setattr(ObservedCharm, "external_hostname", property(lambda _: "host1.example"))
-    secret = Secret({"key": "current-key", "csr": "current-csr"}, owner="app", label=SECRET_LABEL)
-    event = (
-        ctx.on.update_status() if trigger == "update_status" else ctx.on.relation_changed(ingress)
-    )
-    output = ctx.run(
-        event,
-        ScenarioState(leader=leader, relations={relation, ingress}, secrets={secret}),
-    )
-    requests = json.loads(
-        output.get_relation(relation.id).local_unit_data["certificate_signing_requests"]
-    )
-    assert requests == [{"certificate_signing_request": "current-csr", "ca": False}]
-    assert not output.deferred
-
-    output = dataclasses.replace(output, unit_status=ops.ActiveStatus())
-    output = ctx.run(ctx.on.update_status(), output)
-    assert isinstance(output.unit_status, ops.ActiveStatus)
 
 
 @pytest.mark.parametrize(
