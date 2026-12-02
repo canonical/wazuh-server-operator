@@ -8,7 +8,7 @@
 
 import ipaddress
 import secrets
-from unittest.mock import Mock
+from unittest.mock import MagicMock, Mock
 
 import ops
 import pytest
@@ -194,6 +194,8 @@ def test_on_certificate_invalidated(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(
         harness.charm.certificates.certificates, "request_certificate_renewal", mock
     )
+    secret_mock = MagicMock()
+    monkeypatch.setattr(harness.charm.model, "get_secret", secret_mock)
     monkeypatch.setattr(
         harness.charm.certificates,
         "get_csr",
