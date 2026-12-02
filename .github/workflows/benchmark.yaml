@@ -16,7 +16,7 @@ concurrency:
 jobs:
   benchmark:
     name: Reconcile benchmark
-    runs-on: ["self-hosted", "self-hosted-linux-amd64-noble-xlarge"]
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
 
@@ -28,8 +28,10 @@ jobs:
 
       - name: Install microk8s
         run: |
-          sudo snap install microk8s --classic --channel 1.34-strict/stable
-          sudo microk8s enable storage dns rbac registry
+          sudo snap install microk8s --channel 1.35-strict/stable
+          for addon in hostpath-storage dns rbac registry; do
+            sudo microk8s enable "${addon}"
+          done
           sudo microk8s status --wait-ready --timeout 300
 
       - name: Install Juju
