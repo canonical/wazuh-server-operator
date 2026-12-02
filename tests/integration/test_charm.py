@@ -8,6 +8,7 @@
 import logging
 import secrets
 import ssl
+import time
 from pathlib import Path
 
 import jubilant
@@ -45,6 +46,8 @@ from tests.integration.helpers import (
 
 logger = logging.getLogger(__name__)
 WAIT_TIMEOUT = 1400
+ACTION_TIMEOUT = 600
+RELATION_DATA_TIMEOUT = 180
 
 CHARMCRAFT = yaml.safe_load(Path("./charmcraft.yaml").read_text(encoding="utf-8"))
 APP_NAME = CHARMCRAFT["name"]
@@ -199,13 +202,23 @@ def test_rsyslog_client_cn(
     assert found is expect_logs, f"Found logs={found}, while expected logs={expect_logs}"
 
 
-def _relation_application_data(juju: jubilant.Juju, unit: str, endpoint: str) -> dict:
-    """Return the application data of the relation on an endpoint, from `juju show-unit`."""
-    unit_data = yaml.safe_load(juju.cli("show-unit", unit))
-    for relation in unit_data[unit]["relation-info"]:
-        if relation["endpoint"] == endpoint:
-            return relation["application-data"]
-    return {}
+def _relation_application_data(
+    juju: jubilant.Juju, unit: str, endpoint: str, keys: list[str]
+) -> dict:
+    """Return the application data of the relation on an endpoint, once it holds the keys.
+
+    The data is read from `juju show-unit` and polled, as the charms publish it asynchronously.
+    """
+    deadline = time.monotonic() + RELATION_DATA_TIMEOUT
+    while True:
+        app_data: dict = {}
+        unit_data = yaml.safe_load(juju.cli("show-unit", unit))
+        for relation in unit_data[unit]["relation-info"]:
+            if relation["endpoint"] == endpoint:
+                app_data = relation.get("application-data") or {}
+        if all(key in app_data for key in keys) or time.monotonic() >= deadline:
+            return app_data
+        time.sleep(5)
 
 
 def test_opencti_integration(juju: jubilant.Juju, any_opencti: str, application: str):
@@ -218,13 +231,17 @@ def test_opencti_integration(juju: jubilant.Juju, any_opencti: str, application:
     assert application
 
     any_opencti_unit = get_units(juju, any_opencti)[0]
-    app_data = _relation_application_data(juju, any_opencti_unit, "require-opencti-connector")
-    for key in ["connector_charm_name", "connector_type"]:
+    keys = ["connector_charm_name", "connector_type"]
+    app_data = _relation_application_data(
+        juju, any_opencti_unit, "require-opencti-connector", keys
+    )
+    for key in keys:
         assert key in app_data, f"Missing key in app data: {key}"
 
     wazuh_server_unit = get_units(juju, application)[0]
-    app_data = _relation_application_data(juju, wazuh_server_unit, "opencti-connector")
-    for key in ["opencti_url", "opencti_token"]:
+    keys = ["opencti_url", "opencti_token"]
+    app_data = _relation_application_data(juju, wazuh_server_unit, "opencti-connector", keys)
+    for key in keys:
         assert key in app_data, f"Missing key in app data: {key}"
 
 
@@ -265,7 +282,9 @@ def test_filebeat_does_not_replay_events_across_pod_restart(
     """
     unit = get_units(juju, application)[0]
     indexer_unit = get_units(machine_juju, opensearch_provider)[0]
-    password_task = machine_juju.run(indexer_unit, "get-password", {"username": "admin"})
+    password_task = machine_juju.run(
+        indexer_unit, "get-password", {"username": "admin"}, wait=ACTION_TIMEOUT
+    )
     indexer_password = password_task.results.get("password")
     assert indexer_password, password_task.results
 
