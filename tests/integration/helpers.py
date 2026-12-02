@@ -468,8 +468,9 @@ class RsyslogCertificateAuthority:
             True,
         )
         self.root_certificate = _pem(root)
-        # Issuer-first (root then intermediate): the order manual-tls-certificates validates.
-        self.ca_chain_pem = _pem(root) + _pem(self._intermediate)
+        # Issuer chain, ordered intermediate then root. manual-tls-certificates requires the full
+        # chain to be ordered leaf to root, so the signed leaf is prepended when providing it.
+        self.ca_chain_pem = _pem(self._intermediate) + _pem(root)
 
     def sign_csr(self, csr_pem: str) -> str:
         csr = x509.load_pem_x509_csr(csr_pem.encode())
@@ -487,7 +488,11 @@ def _run_manual_tls_action(model_url: str, action: str, *params: str) -> dict:
     output = sh.juju.run(  # pylint: disable=no-member
         "manual-tls-certificates/0", action, *params, "--no-color", model=model_url, format="yaml"
     )
-    return yaml.safe_load(output)["manual-tls-certificates/0"]["results"]
+    unit_output = yaml.safe_load(output)["manual-tls-certificates/0"]
+    # juju run exits with 0 even when the action fails, so check its status explicitly.
+    if unit_output.get("status") != "completed":
+        raise RuntimeError(f"Action {action} failed: {unit_output.get('message')}")
+    return unit_output["results"]
 
 
 async def provision_rsyslog_certificates(
@@ -503,14 +508,15 @@ async def provision_rsyslog_certificates(
         results = _run_manual_tls_action(model_url, "get-outstanding-certificate-requests")
         requests = json.loads(results["result"])
         for request in requests:
+            leaf = ca.sign_csr(request["csr"])
             _run_manual_tls_action(
                 model_url,
                 "provide-certificate",
                 f"relation-id={request['relation_id']}",
                 f"certificate-signing-request={_b64(request['csr'])}",
-                f"certificate={_b64(ca.sign_csr(request['csr']))}",
+                f"certificate={_b64(leaf)}",
                 f"ca-certificate={_b64(ca.root_certificate)}",
-                f"ca-chain={_b64(ca.ca_chain_pem)}",
+                f"ca-chain={_b64(leaf + ca.ca_chain_pem)}",
             )
             num_provided += 1
         if num_provided and not requests:
