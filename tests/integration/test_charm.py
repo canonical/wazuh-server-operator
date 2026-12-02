@@ -47,6 +47,7 @@ from tests.integration.helpers import (
 logger = logging.getLogger(__name__)
 WAIT_TIMEOUT = 1400
 ACTION_TIMEOUT = 600
+FILEBEAT_FLUSH_DELAY = 10
 RELATION_DATA_TIMEOUT = 180
 
 CHARMCRAFT = yaml.safe_load(Path("./charmcraft.yaml").read_text(encoding="utf-8"))
@@ -314,6 +315,8 @@ def test_filebeat_does_not_replay_events_across_pod_restart(
     assert original_count == 1
     logger.info("Filebeat checkpoint 3: original event is indexed exactly once")
 
+    # Give Filebeat time to persist its registry, otherwise the event is replayed after the restart.
+    time.sleep(FILEBEAT_FLUSH_DELAY)
     delete_pod_and_wait(juju, unit, application)
     logger.info("Filebeat checkpoint 4: replacement pod is ready and workload is active")
 
