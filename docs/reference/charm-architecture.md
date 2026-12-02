@@ -77,6 +77,12 @@ The Wazuh server charm mounts [filesystem type storage](https://canonical.com/ju
 - `/var/ossec/logs` stores logs produced by Wazuh.
 - `/var/lib/filebeat` stores Filebeat checkpoints and other runtime state so log processing can resume after a pod replacement.
 
+Filebeat 7.10 identifies a file by its inode and the device number of the volume holding it. A
+volume can be attached to a replacement pod with a different device number, for example when
+backed by loop devices, which would make Filebeat consider `alerts.json` a new file and replay
+all alerts. Before starting Filebeat, the charm rewrites the device number stored in the Filebeat
+registry to the current device number of `/var/ossec/logs`.
+
 ## Charm code overview
 
 The `src/charm.py` is the default entry point for a charm and has the

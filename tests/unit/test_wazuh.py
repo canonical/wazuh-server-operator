@@ -6,6 +6,7 @@
 """Wazuh unit tests."""
 
 import secrets
+import subprocess  # nosec
 import unittest
 import unittest.mock
 from pathlib import Path
@@ -605,3 +606,33 @@ def test_get_version() -> None:
     container = harness.charm.unit.get_container("wazuh-server")
     version = wazuh.get_version(container)
     assert version == "v4.14.10"
+
+
+def test_filebeat_registry_fix_script_rewrites_device_number(tmp_path: Path) -> None:
+    """
+    arrange: a Filebeat registry referencing a stale device number.
+    act: run the registry fix script.
+    assert: the device number is updated everywhere and the meta file is untouched.
+    """
+    registry = tmp_path / "registry"
+    registry.mkdir()
+    entry = (
+        '{"k":"filebeat::logs::native::22-1826","v":{"id":"native::22-1826",'
+        '"FileStateOS":{"inode":22,"device":1826},"offset":5}}'
+    )
+    (registry / "log.json").write_text(f'{{"op":"set","id":1}}\n{entry}\n', encoding="utf-8")
+    (registry / "1.json").write_text(f"[{entry}]", encoding="utf-8")
+    (registry / "meta.json").write_text('{"version":"1"}', encoding="utf-8")
+    script = wazuh.FILEBEAT_REGISTRY_FIX_SCRIPT.replace(
+        wazuh.FILEBEAT_REGISTRY_DIR, str(registry)
+    ).replace(wazuh.FILEBEAT_LOGS_DIR, str(tmp_path))
+
+    subprocess.run(["sh", "-c", script], check=True)  # nosec
+
+    device = tmp_path.stat().st_dev
+    for name in ("log.json", "1.json"):
+        content = (registry / name).read_text(encoding="utf-8")
+        assert f"native::22-{device}" in content
+        assert f'"device":{device}' in content
+        assert "1826" not in content
+    assert (registry / "meta.json").read_text(encoding="utf-8") == '{"version":"1"}'

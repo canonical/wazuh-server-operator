@@ -64,6 +64,20 @@ FILEBEAT_CMD = [
     "/var/log/filebeat",
 ]
 FILEBEAT_HOME_DIR = "/usr/share/filebeat"
+FILEBEAT_LOGS_DIR = "/var/ossec/logs"
+FILEBEAT_REGISTRY_DIR = "/var/lib/filebeat/registry/filebeat"
+# Filebeat 7.10 identifies files by inode and device number, and the device number of a
+# persistent volume can change when it is attached to a replacement pod. Rewrite the device
+# number stored in the registry to the current one so Filebeat resumes instead of replaying.
+# The script must not contain single quotes as it is embedded in a quoted `sh -c` command.
+FILEBEAT_REGISTRY_FIX_SCRIPT = (
+    f"dev=$(stat -c %d {FILEBEAT_LOGS_DIR}) && "
+    f"for f in {FILEBEAT_REGISTRY_DIR}/*.json; do "
+    r"""[ -f "$f" ] && [ "${f##*/}" != meta.json ] && """
+    r"""sed -i -E "s/(native::[0-9]+)-[0-9]+/\1-$dev/g; """
+    r"""s/\"device\":[0-9]+/\"device\":$dev/g" "$f"; """
+    "done; true; "
+)
 FILEBEAT_APPLIED_COMMIT_PATH = REPOSITORY_PATH + "/.filebeat_applied_commit"
 REPO_FILEBEAT_CONFIG_DIR = REPOSITORY_PATH + FILEBEAT_CONFIG_DIR
 REPO_FILEBEAT_CONFIG_FILE = REPOSITORY_PATH + FILEBEAT_CONFIG_FILE

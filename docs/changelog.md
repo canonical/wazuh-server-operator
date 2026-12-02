@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 Each revision is versioned by the date of the revision.
 
+## 2026-12-02
+
+- Fix Filebeat replaying already indexed alerts after a pod replacement when the logs volume
+  is re-attached with a different device number, as happens with the Canonical K8s local
+  storage.
+
 ## 2026-12-01
 
 - Run the integration tests on Canonical K8s instead of MicroK8s.
