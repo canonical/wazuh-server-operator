@@ -11,7 +11,8 @@ Each revision is versioned by the date of the revision.
 - Prevent stale secret revisions from reverting renewed certificate signing requests
   and blocking the charm after a restart. Only the leader writes keys and certificate
   signing requests or requests renewal; followers read the latest values and wait for the
-  leader's certificate signing request.
+  leader's certificate signing request. Followers drop superseded certificate signing
+  requests and pick up certificates the provider published before they requested them.
 
 ## 2026-11-24
 

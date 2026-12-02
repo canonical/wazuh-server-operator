@@ -201,17 +201,74 @@ class CertificatesObserver(Object):
             return
         try:
             csr = self.get_csr()
-            if any(
-                request.csr == csr.decode().strip()
-                for request in self.certificates.get_certificate_signing_requests()
-            ):
-                return
-            self.certificates.request_certificate_creation(certificate_signing_request=csr)
-            self._charm.unit.status = ops.WaitingStatus(
-                "Certificates do not exist. Waiting for new certificates to be issued."
-            )
+            self._remove_obsolete_requests(csr)
+            if not self._is_requested(csr):
+                self.certificates.request_certificate_creation(certificate_signing_request=csr)
+                self._charm.unit.status = ops.WaitingStatus(
+                    "Certificates do not exist. Waiting for new certificates to be issued."
+                )
+            self._process_published_certificate(csr)
         except IncompleteStateError:
             self._charm.unit.status = ops.WaitingStatus("Charm not ready to make a CSR.")
+
+    def _is_requested(self, csr: bytes) -> bool:
+        """Check whether this unit already requested a certificate for the CSR.
+
+        Args:
+            csr: the certificate signing request.
+
+        Returns:
+            True if the CSR is in this unit's relation data.
+        """
+        return any(
+            request.csr == csr.decode().strip()
+            for request in self.certificates.get_certificate_signing_requests()
+        )
+
+    def _remove_obsolete_requests(self, csr: bytes) -> None:
+        """Revoke the unit's requests for CSRs other than the current shared one.
+
+        The provider keeps certificates while any unit requests them, so superseded
+        requests must not accumulate when the leader renews the shared CSR.
+
+        Args:
+            csr: the current certificate signing request.
+        """
+        current = csr.decode().strip()
+        for request in self.certificates.get_requirer_csrs():
+            if request.csr != current:
+                self.certificates.request_certificate_revocation(request.csr.encode())
+
+    def _process_published_certificate(self, csr: bytes) -> None:
+        """Handle a certificate the provider published before this unit requested its CSR.
+
+        The TLS library only reacts to provider certificates matching this unit's own
+        requests when the relation changes, so a certificate already published for the
+        shared CSR would otherwise never be picked up by a follower.
+
+        Args:
+            csr: the current certificate signing request.
+        """
+        current = csr.decode().strip()
+        label = f"{certificates.LIBID}-{certificates.get_sha256_hex(current)}"
+        try:
+            self._charm.model.get_secret(label=label)
+            return
+        except ops.SecretNotFoundError:
+            pass
+        for certificate in self.certificates.get_provider_certificates():
+            if certificate.csr != current or certificate.revoked:
+                continue
+            self._charm.unit.add_secret(
+                {"certificate": certificate.certificate, "csr": certificate.csr}, label=label
+            )
+            self.certificates.on.certificate_available.emit(
+                certificate_signing_request=certificate.csr,
+                certificate=certificate.certificate,
+                ca=certificate.ca,
+                chain=certificate.chain,
+            )
+            return
 
     def _on_certificates_relation_broken(self, _: ops.RelationBrokenEvent) -> None:
         """Relation broken event handler."""

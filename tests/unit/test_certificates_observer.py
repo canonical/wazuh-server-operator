@@ -7,6 +7,7 @@
 """Certificates observer unit tests."""
 
 import dataclasses
+import datetime
 import ipaddress
 import json
 import secrets
@@ -16,6 +17,9 @@ import ops
 import pytest
 import yaml
 from cryptography import x509
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import ec
+from cryptography.x509.oid import NameOID
 from ops.testing import Context, Harness, Manager, Relation, Secret
 from ops.testing import State as ScenarioState
 
@@ -122,11 +126,11 @@ def test_on_certificates_relation_joined(monkeypatch: pytest.MonkeyPatch) -> Non
     monkeypatch.setattr(
         harness.charm.certificates.certificates, "request_certificate_creation", mock
     )
-    monkeypatch.setattr(harness.charm.certificates, "get_csr", lambda: "csr")
+    monkeypatch.setattr(harness.charm.certificates, "get_csr", lambda: b"csr")
 
     harness.charm.on.certificates_relation_joined.emit(relation)
 
-    mock.assert_called_once_with(certificate_signing_request="csr")
+    mock.assert_called_once_with(certificate_signing_request=b"csr")
     assert ops.WaitingStatus.name == harness.charm.unit.status.name
 
 
@@ -488,6 +492,180 @@ def test_initial_request_retries_without_deferral(
     output = dataclasses.replace(output, unit_status=ops.ActiveStatus())
     output = ctx.run(ctx.on.update_status(), output)
     assert isinstance(output.unit_status, ops.ActiveStatus)
+
+
+def _self_signed_certificate() -> str:
+    """Generate a PEM certificate for provider relation data.
+
+    Returns: the PEM encoded certificate.
+    """
+    key = ec.generate_private_key(ec.SECP256R1())
+    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "host1.example")])
+    now = datetime.datetime.now(datetime.timezone.utc)
+    certificate = (
+        x509.CertificateBuilder()
+        .subject_name(name)
+        .issuer_name(name)
+        .public_key(key.public_key())
+        .serial_number(x509.random_serial_number())
+        .not_valid_before(now)
+        .not_valid_after(now + datetime.timedelta(days=30))
+        .sign(key, hashes.SHA256())
+    )
+    return certificate.public_bytes(serialization.Encoding.PEM).decode()
+
+
+def _provider_data(csr: str, certificate: str, revoked: bool = False) -> dict[str, str]:
+    """Build the provider application data publishing a certificate.
+
+    Args:
+        csr: the certificate signing request the certificate was issued for.
+        certificate: the PEM encoded certificate.
+        revoked: whether the certificate is revoked.
+
+    Returns: the provider's application data.
+    """
+    return {
+        "certificates": json.dumps(
+            [
+                {
+                    "certificate_signing_request": csr,
+                    "certificate": certificate,
+                    "ca": "ca",
+                    "chain": ["ca"],
+                    "revoked": revoked,
+                }
+            ]
+        )
+    }
+
+
+def _recording_reconcile(recorder: Mock):
+    """Build a reconcile handler recording its events.
+
+    Args:
+        recorder: the mock called with each handled event.
+
+    Returns: a handler named `reconcile`, as the framework resolves observers by name.
+    """
+
+    def reconcile(_: ObservedCharm, event: ops.EventBase) -> None:
+        """Record the event.
+
+        Args:
+            event: the handled event.
+        """
+        recorder(event)
+
+    return reconcile
+
+
+def _requests(output: ScenarioState, relation: Relation) -> list[str]:
+    """Read the CSRs a unit has requested.
+
+    Args:
+        output: the state after the run.
+        relation: the certificates relation.
+
+    Returns: the requested CSRs.
+    """
+    data = output.get_relation(relation.id).local_unit_data
+    return [
+        request["certificate_signing_request"]
+        for request in json.loads(data.get("certificate_signing_requests", "[]"))
+    ]
+
+
+@pytest.mark.parametrize("already_requested", [False, True])
+def test_retry_processes_already_published_certificate(
+    monkeypatch: pytest.MonkeyPatch, already_requested: bool
+) -> None:
+    """
+    arrange: the provider already published a certificate for the leader's shared CSR.
+    act: a follower retries on update-status, with or without having requested the CSR yet.
+    assert: the follower requests the CSR if needed and reconciles with the certificate once.
+    """
+    certificate = _self_signed_certificate()
+    local_unit_data = (
+        {
+            "certificate_signing_requests": json.dumps(
+                [{"certificate_signing_request": "shared-csr", "ca": False}]
+            )
+        }
+        if already_requested
+        else {}
+    )
+    relation = Relation(
+        RELATION_NAME,
+        remote_app_name="certificates-provider",
+        local_unit_data=local_unit_data,
+        remote_app_data=_provider_data("shared-csr", certificate),
+    )
+    secret = Secret({"key": "key", "csr": "shared-csr"}, owner="app", label=SECRET_LABEL)
+    reconciled = Mock()
+    monkeypatch.setattr(ObservedCharm, "reconcile", _recording_reconcile(reconciled))
+    ctx = Context(ObservedCharm, meta=yaml.safe_load(REQUIRER_METADATA), juju_version=JUJU_VERSION)
+    state_in = ScenarioState(leader=False, relations={relation}, secrets={secret})
+
+    output = ctx.run(ctx.on.update_status(), state_in)
+
+    assert _requests(output, relation) == ["shared-csr"]
+    reconciled.assert_called_once()
+    assert not output.deferred
+
+    reconciled.reset_mock()
+    ctx.run(ctx.on.update_status(), output)
+    reconciled.assert_not_called()
+
+
+def test_retry_ignores_revoked_published_certificate(monkeypatch: pytest.MonkeyPatch) -> None:
+    """
+    arrange: the provider published a revoked certificate for the shared CSR.
+    act: a follower retries on update-status.
+    assert: the certificate is not reconciled.
+    """
+    relation = Relation(
+        RELATION_NAME,
+        remote_app_name="certificates-provider",
+        remote_app_data=_provider_data("shared-csr", _self_signed_certificate(), revoked=True),
+    )
+    secret = Secret({"key": "key", "csr": "shared-csr"}, owner="app", label=SECRET_LABEL)
+    reconciled = Mock()
+    monkeypatch.setattr(ObservedCharm, "reconcile", _recording_reconcile(reconciled))
+    ctx = Context(ObservedCharm, meta=yaml.safe_load(REQUIRER_METADATA), juju_version=JUJU_VERSION)
+
+    ctx.run(
+        ctx.on.update_status(), ScenarioState(leader=False, relations={relation}, secrets={secret})
+    )
+
+    reconciled.assert_not_called()
+
+
+@pytest.mark.parametrize("leader", [False, True])
+def test_retry_removes_obsolete_requests(leader: bool) -> None:
+    """
+    arrange: a unit still requests a superseded CSR while the shared CSR was renewed.
+    act: run update-status.
+    assert: only the current shared CSR remains requested.
+    """
+    relation = Relation(
+        RELATION_NAME,
+        remote_app_name="certificates-provider",
+        local_unit_data={
+            "certificate_signing_requests": json.dumps(
+                [{"certificate_signing_request": "old-csr", "ca": False}]
+            )
+        },
+    )
+    secret = Secret({"key": "key", "csr": "new-csr"}, owner="app", label=SECRET_LABEL)
+    ctx = Context(ObservedCharm, meta=yaml.safe_load(REQUIRER_METADATA), juju_version=JUJU_VERSION)
+
+    output = ctx.run(
+        ctx.on.update_status(),
+        ScenarioState(leader=leader, relations={relation}, secrets={secret}),
+    )
+
+    assert _requests(output, relation) == ["new-csr"]
 
 
 @pytest.mark.parametrize(
