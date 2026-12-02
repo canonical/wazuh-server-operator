@@ -1,9 +1,11 @@
 agentless
+Ceph
 Charmcraft
 Charmhub
 config
 Filebeat
 Grafana
+inode
 Multipass
 namespace
 prepended
