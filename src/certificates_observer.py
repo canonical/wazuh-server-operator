@@ -67,9 +67,6 @@ class CertificatesObserver(Object):
             renew: whether to generate a new private key.
 
         Returns: the private key.
-
-        Raises:
-            IncompleteStateError: if the leader has not generated a private key yet.
         """
         return self._get_private_key(label=SECRET_LABEL, renew=renew)
 
@@ -86,7 +83,7 @@ class CertificatesObserver(Object):
         try:
             secret = self._charm.model.get_secret(label=label)
             content = secret.get_content(refresh=True)
-            if self._charm.unit.is_leader() and (not content.get("key") or renew):
+            if self._charm.unit.is_leader() and (not content or renew):
                 private_key = certificates.generate_private_key().decode()
                 content["key"] = private_key
                 secret.set_content(content=content)
@@ -98,8 +95,6 @@ class CertificatesObserver(Object):
                 self._charm.app.add_secret(content={"key": private_key}, label=label)
             else:
                 logger.debug("Secret for private key not found and we are not leader.")
-        if not private_key:
-            raise IncompleteStateError("Waiting for leader to generate a private key.")
         return private_key
 
     def get_csr(self, renew: bool = False) -> bytes:
@@ -111,7 +106,7 @@ class CertificatesObserver(Object):
         Returns: the certificate signing request.
 
         Raises:
-            IncompleteStateError: if the hostname or the leader's CSR is not yet available.
+            IncompleteStateError: if the external hostname is not yet available.
         """
         subject = self._charm.external_hostname
         if not subject:
@@ -138,25 +133,31 @@ class CertificatesObserver(Object):
 
         Returns: the certificate signing request.
         """
+        csr = None
         try:
             secret = self._charm.model.get_secret(label=label)
             content = secret.get_content(refresh=True)
+            if "csr" not in content or renew:
+                csr = certificates.generate_csr(
+                    private_key=self._get_private_key(label=label, renew=False).encode(),
+                    subject=subject,
+                    **_subject_alternative_names(subject),
+                )
+            else:
+                csr = content.get("csr").encode("utf-8")
         except ops.SecretNotFoundError:
-            content = {}
-        if content.get("csr") and (not renew or not self._charm.unit.is_leader()):
-            return content["csr"].encode("utf-8")
-        if not self._charm.unit.is_leader():
-            raise IncompleteStateError("Waiting for leader to generate a certificate request.")
-        csr = certificates.generate_csr(
-            private_key=self._get_private_key(label=label, renew=False).encode(),
-            subject=subject,
-            **_subject_alternative_names(subject),
-        )
-        # Private key generation adds the secret on the first call.
+            logger.debug("Secret for private key not found. One will be generated.")
+            csr = certificates.generate_csr(
+                private_key=self._get_private_key(label=label, renew=False).encode(),
+                subject=subject,
+                **_subject_alternative_names(subject),
+            )
+        # Private key generation will add the secret when called by the first time
         secret = self._charm.model.get_secret(label=label)
         content = secret.get_content(refresh=True)
-        content["csr"] = csr.decode("utf-8")
-        secret.set_content(content=content)
+        if content.get("csr") != csr.decode("utf-8"):
+            content["csr"] = csr.decode("utf-8")
+            secret.set_content(content=content)
         return csr
 
     def _on_certificates_relation_joined(self, event: ops.RelationJoinedEvent) -> None:
@@ -186,8 +187,6 @@ class CertificatesObserver(Object):
         Args:
             event: the event triggering the handler.
         """
-        if not self._charm.unit.is_leader():
-            return
         if event.certificate == self._charm.state.rsyslog_public_cert:
             try:
                 self.certificates.request_certificate_renewal(
@@ -210,8 +209,6 @@ class CertificatesObserver(Object):
         Args:
             event: the event triggering the handler.
         """
-        if not self._charm.unit.is_leader():
-            return
         if event.certificate == self._charm.state.rsyslog_public_cert:
             try:
                 self.certificates.request_certificate_renewal(

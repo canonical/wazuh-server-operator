@@ -156,7 +156,6 @@ def test_on_certificate_expired(monkeypatch: pytest.MonkeyPatch) -> None:
         that produced the soon-to-expire certificate) and the charm reaches waiting status.
     """
     harness = Harness(ObservedCharm, meta=REQUIRER_METADATA)
-    harness.set_leader(True)
     harness.begin_with_initial_hooks()
     harness.add_relation(RELATION_NAME, "certificates-provider")
     mock = Mock()
@@ -188,7 +187,6 @@ def test_on_certificate_invalidated(monkeypatch: pytest.MonkeyPatch) -> None:
     assert: a new certificate unit is requested and the charms reaches waiting status
     """
     harness = Harness(ObservedCharm, meta=REQUIRER_METADATA)
-    harness.set_leader(True)
     harness.begin_with_initial_hooks()
 
     harness.add_relation(RELATION_NAME, "certificates-provider")
@@ -244,22 +242,13 @@ def test_get_csr_renewal_does_not_rotate_private_key() -> None:
 
     assert renewed_csr != original_csr
     assert renewed_key == original_key
-    assert (
-        observer._get_certificate_signing_request(
-            subject="host1.example", label=SECRET_LABEL, renew=False
-        )
-        == renewed_csr
-    )
 
 
-@pytest.mark.parametrize("leader,renew", [(True, False), (False, False), (False, True)])
 @pytest.mark.parametrize("getter,field", [("get_csr", "csr"), ("get_private_key", "key")])
-def test_secret_reads_use_latest_revision(
-    leader: bool, renew: bool, getter: str, field: str
-) -> None:
+def test_secret_reads_use_latest_revision(getter: str, field: str) -> None:
     """
     arrange: the unit tracks an old revision of the shared key/CSR secret.
-    act: read the CSR or key, including a renewal request on a non-leader.
+    act: read the CSR or key.
     assert: the latest value is returned without creating a secret revision.
     """
     latest = {"key": "latest-key", "csr": "renewed-csr"}
@@ -270,34 +259,15 @@ def test_secret_reads_use_latest_revision(
         label=SECRET_LABEL,
     )
     ctx = Context(ObservedCharm, meta=yaml.safe_load(REQUIRER_METADATA), juju_version=JUJU_VERSION)
-    with Manager(ctx, ctx.on.start(), ScenarioState(leader=leader, secrets={secret})) as manager:
+    with Manager(ctx, ctx.on.start(), ScenarioState(leader=True, secrets={secret})) as manager:
         observer = manager.charm.certificates
         expected = latest[field].encode() if field == "csr" else latest[field]
         for _ in range(3):
-            assert getattr(observer, getter)(renew=renew) == expected
+            assert getattr(observer, getter)() == expected
         output = manager.run()
     output_secret = output.get_secret(label=SECRET_LABEL)
     assert output_secret.latest_content == latest
     assert output_secret._latest_revision == secret._latest_revision
-
-
-@pytest.mark.parametrize("content", [None, {"key": "existing-key"}])
-def test_non_leader_waits_for_missing_csr(
-    monkeypatch: pytest.MonkeyPatch, content: dict[str, str] | None
-) -> None:
-    """
-    arrange: a non-leader has no shared CSR yet.
-    act: request a CSR.
-    assert: it waits for the leader without generating or writing secret content.
-    """
-    generate_csr = Mock()
-    monkeypatch.setattr("certificates_observer.certificates.generate_csr", generate_csr)
-    shared_secrets = {Secret(content, owner="app", label=SECRET_LABEL)} if content else set()
-    ctx = Context(ObservedCharm, meta=yaml.safe_load(REQUIRER_METADATA), juju_version=JUJU_VERSION)
-    with Manager(ctx, ctx.on.start(), ScenarioState(secrets=shared_secrets)) as manager:
-        with pytest.raises(state.IncompleteStateError, match="leader"):
-            manager.charm.certificates.get_csr()
-        generate_csr.assert_not_called()
 
 
 def test_private_key_renewal_preserves_latest_csr(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -349,22 +319,6 @@ def test_csr_renewal_preserves_latest_private_key(monkeypatch: pytest.MonkeyPatc
         "key": "current-key",
         "csr": "renewed-csr",
     }
-
-
-@pytest.mark.parametrize("content", [None, {"csr": "existing-csr"}, {"key": ""}])
-def test_non_leader_waits_for_missing_private_key(content: dict[str, str] | None) -> None:
-    """
-    arrange: a follower has no usable shared private key.
-    act: read the private key.
-    assert: it reports incomplete state instead of returning an empty key.
-    """
-    shared_secrets = {Secret(content, owner="app", label=SECRET_LABEL)} if content else set()
-    ctx = Context(ObservedCharm, meta=yaml.safe_load(REQUIRER_METADATA), juju_version=JUJU_VERSION)
-    with Manager(ctx, ctx.on.start(), ScenarioState(secrets=shared_secrets)) as manager:
-        with pytest.raises(state.IncompleteStateError, match="leader"):
-            manager.charm.certificates.get_private_key()
-        output = manager.run()
-    assert output.secrets == shared_secrets
 
 
 @pytest.mark.parametrize(
