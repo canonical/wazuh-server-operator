@@ -119,7 +119,9 @@ def test_sync_ossec_conf_ingest_localfile_is_idempotent(monkeypatch: pytest.Monk
     assert len(tree.xpath(f"//localfile[location='{wazuh.INGEST_LOG_FILES}']")) == 1
 
 
-def test_sync_ossec_conf_preserves_custom_ingest_localfile(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_sync_ossec_conf_preserves_custom_ingest_localfile(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """
     arrange: a Wazuh configuration with a custom block reading the ingest files.
     act: sync the Wazuh configuration.

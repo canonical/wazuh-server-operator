@@ -305,9 +305,7 @@ def sync_ossec_conf(  # pylint: disable=too-many-locals, too-many-arguments  # n
 
     # Add the <localfile> block unless one already reads the ingest files (for example, when a
     # custom-config-repository provides one), so that it can be customised.
-    if not ossec_config_tree.xpath(
-        f"/root/ossec_config/localfile[location='{INGEST_LOG_FILES}']"
-    ):
+    if not ossec_config_tree.xpath(f"/root/ossec_config/localfile[location='{INGEST_LOG_FILES}']"):
         # Resume from the last read position after a restart, unless over 2GB behind
         elements[0].append(
             etree.fromstring(
