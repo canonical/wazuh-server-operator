@@ -83,6 +83,30 @@ backed by loop devices, which would make Filebeat consider `alerts.json` a new f
 all alerts. Before starting Filebeat, the charm rewrites the device number stored in the Filebeat
 registry to the current device number of `/var/ossec/logs`.
 
+### Storage considerations
+
+The device number of a volume isn't guaranteed to be stable across pod replacements. It depends
+on the storage backend and on how the volume is attached to the node. The following behaviours are
+known or expected:
+
+- Loop-backed local storage, such as the `csi-rawfile-default` storage class of Canonical K8s:
+  the volume is attached to a new loop device after the pod is deleted, so the device number
+  changes. The charm handles this case.
+- Network block devices and cloud disks, such as Ceph RBD or cloud provider volumes: the device
+  number can change when the volume is re-attached, possibly on a different node. The charm
+  handles this case in the same way.
+- Host path storage, such as MicroK8s hostpath: the device number is the one of the host file
+  system and is stable.
+
+The charm only compensates for a change of the device number. Filebeat still replays alerts if the
+inode of `alerts.json` changes, for example after restoring the logs volume from a backup or
+replacing it with a new volume while keeping the Filebeat volume. If you do that, expect already
+indexed alerts to be indexed again.
+
+A complete fix would need a Filebeat input with path or content based file identity. Wazuh
+pins Filebeat to 7.10.2, whose `log` input only supports inode and device identification, so the
+charm works around the limitation by rewriting the registry.
+
 ## Charm code overview
 
 The `src/charm.py` is the default entry point for a charm and has the
