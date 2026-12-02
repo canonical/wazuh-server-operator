@@ -82,12 +82,13 @@ class CertificatesObserver(Object):
         private_key = ""
         try:
             secret = self._charm.model.get_secret(label=label)
-            content = secret.get_content(refresh=True)
+            content = secret.get_content()
             if self._charm.unit.is_leader() and (not content or renew):
                 private_key = certificates.generate_private_key().decode()
                 content["key"] = private_key
-                secret.set_content(content=content)
-            private_key = content.get("key", "")
+                if dict(secret.get_content(refresh=True)) != content:
+                    secret.set_content(content=content)
+            private_key = secret.get_content().get("key", "")
         except ops.SecretNotFoundError:
             if self._charm.unit.is_leader():
                 logger.debug("Secret for private key not found. One will be generated.")
@@ -154,9 +155,9 @@ class CertificatesObserver(Object):
             )
         # Private key generation will add the secret when called by the first time
         secret = self._charm.model.get_secret(label=label)
-        content = secret.get_content(refresh=True)
-        if content.get("csr") != csr.decode("utf-8"):
-            content["csr"] = csr.decode("utf-8")
+        content = secret.get_content()
+        content["csr"] = csr.decode("utf-8")
+        if dict(secret.get_content(refresh=True)) != content:
             secret.set_content(content=content)
         return csr
 

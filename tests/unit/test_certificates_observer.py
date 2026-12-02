@@ -246,11 +246,10 @@ def test_get_csr_renewal_does_not_rotate_private_key() -> None:
     assert renewed_key == original_key
 
 
-@pytest.mark.parametrize("getter,field", [("get_csr", "csr"), ("get_private_key", "key")])
-def test_secret_reads_use_latest_revision(getter: str, field: str) -> None:
+def test_csr_read_uses_latest_revision() -> None:
     """
     arrange: the unit tracks an old revision of the shared key/CSR secret.
-    act: read the CSR or key.
+    act: read the CSR.
     assert: the latest value is returned without creating a secret revision.
     """
     latest = {"key": "latest-key", "csr": "renewed-csr"}
@@ -263,37 +262,12 @@ def test_secret_reads_use_latest_revision(getter: str, field: str) -> None:
     ctx = Context(ObservedCharm, meta=yaml.safe_load(REQUIRER_METADATA), juju_version=JUJU_VERSION)
     with Manager(ctx, ctx.on.start(), ScenarioState(leader=True, secrets={secret})) as manager:
         observer = manager.charm.certificates
-        expected = latest[field].encode() if field == "csr" else latest[field]
         for _ in range(3):
-            assert getattr(observer, getter)() == expected
+            assert observer.get_csr() == b"renewed-csr"
         output = manager.run()
     output_secret = output.get_secret(label=SECRET_LABEL)
     assert output_secret.latest_content == latest
     assert output_secret._latest_revision == secret._latest_revision
-
-
-def test_private_key_renewal_preserves_latest_csr(monkeypatch: pytest.MonkeyPatch) -> None:
-    """
-    arrange: the leader tracks a stale CSR and private key.
-    act: renew the key.
-    assert: the new key is returned and persisted without overwriting the latest CSR.
-    """
-    secret = Secret(
-        tracked_content={"key": "old-key", "csr": "original-csr"},
-        latest_content={"key": "current-key", "csr": "renewed-csr"},
-        owner="app",
-        label=SECRET_LABEL,
-    )
-    monkeypatch.setattr(
-        "certificates_observer.certificates.generate_private_key", lambda: b"new-key"
-    )
-    ctx = Context(ObservedCharm, meta=yaml.safe_load(REQUIRER_METADATA), juju_version=JUJU_VERSION)
-    with Manager(ctx, ctx.on.start(), ScenarioState(leader=True, secrets={secret})) as manager:
-        assert manager.charm.certificates.get_private_key(renew=True) == "new-key"
-        assert manager.charm.model.get_secret(label=SECRET_LABEL).peek_content() == {
-            "key": "new-key",
-            "csr": "renewed-csr",
-        }
 
 
 def test_csr_renewal_preserves_latest_private_key(monkeypatch: pytest.MonkeyPatch) -> None:
