@@ -44,6 +44,10 @@ class RecoverableStateError(Exception):
     """Exception raised when a charm configuration is invalid and recoverable by the operator."""
 
 
+class TransientStateError(Exception):
+    """Exception raised when the state cannot be fetched because of a temporary Juju error."""
+
+
 class IncompleteStateError(Exception):
     """Exception raised when a charm configuration is invalid and automatically recoverable."""
 
@@ -94,6 +98,7 @@ def _fetch_filebeat_configuration(
     Raises:
         InvalidStateError: if the secret is invalid.
         IncompleteStateError: if the secret has not yet been passed.
+        TransientStateError: if the secret could not be fetched due to a temporary Juju error.
     """
     user_secret_id = indexer_relation_data.get("secret-user")
     ca_secret_id = indexer_relation_data.get("secret-tls")
@@ -105,7 +110,11 @@ def _fetch_filebeat_configuration(
     except ops.SecretNotFoundError as exc:
         raise InvalidStateError("Indexer secret content not found") from exc
     except ops.model.ModelError as exc:
-        raise InvalidStateError(
+        if "permission denied" in str(exc).lower():
+            raise InvalidStateError(
+                "Received ops.model.ModelError while requesting Indexer secret content"
+            ) from exc
+        raise TransientStateError(
             "Received ops.model.ModelError while requesting Indexer secret content"
         ) from exc
     filebeat_username = user_secret_content.get("username", "")

@@ -6,6 +6,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 Each revision is versioned by the date of the revision.
 
+## 2026-12-03
+
+- Report a waiting status instead of failing the hook when the Juju API is temporarily
+  unavailable while reading the indexer secret.
+
 ## 2026-12-02
 
 - Fix Filebeat replaying already indexed alerts after a pod replacement when the logs volume
