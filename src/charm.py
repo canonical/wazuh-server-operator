@@ -257,6 +257,7 @@ class WazuhServerCharm(CharmBaseWithState):
             group=wazuh.RSYSLOG_USER,
         )
         changed_filesystem = wazuh.ensure_log_ingestion_dir(container)
+        wazuh.initialize_ingest_files(container)
         if any((updated_config, changed_certs, changed_filesystem)):
             self._restart_service(container, RSYSLOG_SERVICE_NAME)
 
@@ -271,6 +272,7 @@ class WazuhServerCharm(CharmBaseWithState):
         changed_filesystem = wazuh.ensure_ossec_logs_dir(container)
         if self.state.custom_config_repository is not None:
             updated_config = wazuh.sync_wazuh_config_files(container)
+        changed_internal_options = wazuh.sync_local_internal_options(container)
         changed_password = False
         if self.state.agent_password:
             changed_password = wazuh.sync_agent_password(
@@ -287,7 +289,15 @@ class WazuhServerCharm(CharmBaseWithState):
             opencti_url=self.state.opencti_url,
             enable_vulnerability_detection=self.state.enable_vulnerability_detection,
         )
-        if any((updated_config, changed_password, changed_ossec_conf, changed_filesystem)):
+        if any(
+            (
+                updated_config,
+                changed_internal_options,
+                changed_password,
+                changed_ossec_conf,
+                changed_filesystem,
+            )
+        ):
             self._restart_service(container, WAZUH_SERVICE_NAME, force=True)
 
     @staticmethod
@@ -528,6 +538,20 @@ class WazuhServerCharm(CharmBaseWithState):
                     "level": "alive",
                     "threshold": 10,
                     "tcp": {"port": wazuh.API_PORT},
+                },
+                # Used as a periodic job: the failures are only reported, never acted upon.
+                "rsyslog-ingest-maintenance": {
+                    "override": "replace",
+                    "level": "ready",
+                    "period": "30s",
+                    "timeout": "20s",
+                    "threshold": 1000,
+                    "exec": {
+                        "command": wazuh.INGEST_MAINTENANCE_COMMAND,
+                        "working-dir": "/",
+                        "user": wazuh.RSYSLOG_USER,
+                        "group": wazuh.WAZUH_GROUP,
+                    },
                 },
             },
         }

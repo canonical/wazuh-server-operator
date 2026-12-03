@@ -86,6 +86,148 @@ def test_update_configuration(
         assert not tree.xpath("/root/ossec_config/vulnerability-detection")
     else:
         assert tree.xpath("/root/ossec_config/vulnerability-detection/enabled")[0].text == "no"
+    ingest_localfiles = tree.xpath(
+        f"/root/ossec_config/localfile[location='{wazuh.INGEST_LOG_FILES}']"
+    )
+    assert len(ingest_localfiles) == 1
+    assert ingest_localfiles[0].find("log_format").text == "syslog"
+    assert ingest_localfiles[0].find("only-future-events").text == "no"
+
+
+def test_sync_ossec_conf_ingest_localfile_is_idempotent(monkeypatch: pytest.MonkeyPatch) -> None:
+    """
+    arrange: a Wazuh configuration that already has a block reading the ingest files.
+    act: sync the Wazuh configuration twice.
+    assert: there is a single block reading the ingest files and the second sync changes nothing.
+    """
+    harness = Harness(ops.CharmBase, meta=CHARM_METADATA)
+    harness.begin_with_initial_hooks()
+    container = harness.charm.unit.get_container("wazuh-server")
+    monkeypatch.setattr(container, "exec", unittest.mock.MagicMock())
+    ossec_content = Path("tests/unit/resources/ossec.conf").read_text(encoding="utf-8")
+    ossec_content = ossec_content.replace(
+        "<placeholder/>",
+        "<localfile><log_format>syslog</log_format>"
+        f"<location>{wazuh.INGEST_LOG_FILES}</location></localfile>",
+    )
+    container.push(wazuh.OSSEC_CONF_PATH, ossec_content, make_dirs=True)
+    args = (container, ["10.0.0.2:9200"], "10.1.0.2", "wazuh-server/0", secrets.token_hex(32))
+
+    assert wazuh.sync_ossec_conf(*args)
+    assert not wazuh.sync_ossec_conf(*args)
+
+    ossec_config = container.pull(wazuh.OSSEC_CONF_PATH, encoding="utf-8").read()
+    tree = etree.fromstring(f"<root>{ossec_config}</root>")  # nosec
+    assert len(tree.xpath(f"//localfile[location='{wazuh.INGEST_LOG_FILES}']")) == 1
+
+
+@pytest.mark.parametrize("enable_vulnerability_detection", [True, False])
+def test_sync_ossec_conf_is_stable_after_first_sync(
+    monkeypatch: pytest.MonkeyPatch, enable_vulnerability_detection: bool
+) -> None:
+    """
+    arrange: a Wazuh configuration without the ingest localfile block.
+    act: sync the Wazuh configuration twice.
+    assert: only the first sync changes the file, so Wazuh is not restarted needlessly.
+    """
+    harness = Harness(ops.CharmBase, meta=CHARM_METADATA)
+    harness.begin_with_initial_hooks()
+    container = harness.charm.unit.get_container("wazuh-server")
+    monkeypatch.setattr(container, "exec", unittest.mock.MagicMock())
+    ossec_content = Path("tests/unit/resources/ossec.conf").read_text(encoding="utf-8")
+    container.push(wazuh.OSSEC_CONF_PATH, ossec_content, make_dirs=True)
+    args = (container, ["10.0.0.2:9200"], "10.1.0.2", "wazuh-server/0", secrets.token_hex(32))
+    kwargs = {"enable_vulnerability_detection": enable_vulnerability_detection}
+
+    assert wazuh.sync_ossec_conf(*args, **kwargs)
+    assert not wazuh.sync_ossec_conf(*args, **kwargs)
+
+
+def test_sync_ossec_conf_preserves_custom_ingest_localfile(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """
+    arrange: a Wazuh configuration with a custom block reading the ingest files.
+    act: sync the Wazuh configuration.
+    assert: the custom block is preserved and no other block reading the ingest files is added.
+    """
+    harness = Harness(ops.CharmBase, meta=CHARM_METADATA)
+    harness.begin_with_initial_hooks()
+    container = harness.charm.unit.get_container("wazuh-server")
+    monkeypatch.setattr(container, "exec", unittest.mock.MagicMock())
+    ossec_content = Path("tests/unit/resources/ossec.conf").read_text(encoding="utf-8")
+    ossec_content = ossec_content.replace(
+        "<placeholder/>",
+        "<localfile><log_format>json</log_format>"
+        f"<location>{wazuh.INGEST_LOG_FILES}</location></localfile>",
+    )
+    container.push(wazuh.OSSEC_CONF_PATH, ossec_content, make_dirs=True)
+
+    wazuh.sync_ossec_conf(
+        container, ["10.0.0.2:9200"], "10.1.0.2", "wazuh-server/0", secrets.token_hex(32)
+    )
+
+    ossec_config = container.pull(wazuh.OSSEC_CONF_PATH, encoding="utf-8").read()
+    tree = etree.fromstring(f"<root>{ossec_config}</root>")  # nosec
+    localfiles = tree.xpath(f"//localfile[location='{wazuh.INGEST_LOG_FILES}']")
+    assert len(localfiles) == 1
+    assert localfiles[0].find("log_format").text == "json"
+    assert localfiles[0].find("only-future-events") is None
+
+
+DEFAULT_INTERNAL_OPTIONS_LINES = (
+    "logcollector.queue_size=220000\n"
+    "analysisd.decode_event_queue_size=220000\n"
+    "analysisd.archives_queue_size=32768\n"
+)
+
+
+@pytest.mark.parametrize(
+    "current, expected",
+    [
+        pytest.param(None, DEFAULT_INTERNAL_OPTIONS_LINES, id="missing file"),
+        pytest.param(
+            "# comment\n# logcollector.queue_size=10",
+            "# comment\n# logcollector.queue_size=10\n" + DEFAULT_INTERNAL_OPTIONS_LINES,
+            id="commented out",
+        ),
+    ],
+)
+def test_sync_local_internal_options_adds_defaults(current: str | None, expected: str) -> None:
+    """
+    arrange: a local_internal_options.conf without the charm's default options.
+    act: sync the local internal options twice.
+    assert: the default options are appended once, keeping the existing content.
+    """
+    harness = Harness(ops.CharmBase, meta=CHARM_METADATA)
+    harness.begin_with_initial_hooks()
+    container = harness.charm.unit.get_container("wazuh-server")
+    if current is not None:
+        container.push(wazuh.LOCAL_INTERNAL_OPTIONS_PATH, current, make_dirs=True)
+
+    assert wazuh.sync_local_internal_options(container)
+    assert not wazuh.sync_local_internal_options(container)
+
+    assert container.pull(wazuh.LOCAL_INTERNAL_OPTIONS_PATH).read() == expected
+
+
+def test_sync_local_internal_options_keeps_configured_values() -> None:
+    """
+    arrange: a local_internal_options.conf that already sets two of the charm's default options.
+    act: sync the local internal options.
+    assert: the configured values are kept and only the missing option is added.
+    """
+    harness = Harness(ops.CharmBase, meta=CHARM_METADATA)
+    harness.begin_with_initial_hooks()
+    container = harness.charm.unit.get_container("wazuh-server")
+    configured = "logcollector.queue_size = 5000\nanalysisd.archives_queue_size=20000\n"
+    container.push(wazuh.LOCAL_INTERNAL_OPTIONS_PATH, configured, make_dirs=True)
+
+    assert wazuh.sync_local_internal_options(container)
+
+    assert container.pull(wazuh.LOCAL_INTERNAL_OPTIONS_PATH).read() == (
+        configured + "analysisd.decode_event_queue_size=220000\n"
+    )
 
 
 def test_install_certificates() -> None:
@@ -602,11 +744,11 @@ def test_get_version() -> None:
     harness.handle_exec(
         "wazuh-server",
         ["/var/ossec/bin/wazuh-control", "info"],
-        result='WAZUH_VERSION="v4.14.10"\nWAZUH_REVISION="40921"\nWAZUH_TYPE="server"\n',
+        result='WAZUH_VERSION="v4.14.11"\nWAZUH_REVISION="40921"\nWAZUH_TYPE="server"\n',
     )
     container = harness.charm.unit.get_container("wazuh-server")
     version = wazuh.get_version(container)
-    assert version == "v4.14.10"
+    assert version == "v4.14.11"
 
 
 FILEBEAT_START_SCRIPT = Path(__file__).parents[2] / "rock" / "filebeat-start.sh"
@@ -738,3 +880,48 @@ def test_filebeat_start_is_installed_by_the_rock() -> None:
 
     assert "/" + part["organize"]["filebeat-start.sh"] == wazuh.FILEBEAT_START_CMD
     assert "/" + part["stage"][0] == wazuh.FILEBEAT_START_CMD
+
+
+def test_initialize_ingest_files_runs_maintenance_as_rsyslog_user() -> None:
+    """
+    arrange: a container.
+    act: initialize the ingest files.
+    assert: the maintenance command runs as the user and group rsyslog writes the files as.
+    """
+    container = unittest.mock.MagicMock()
+
+    wazuh.initialize_ingest_files(container)
+
+    container.exec.assert_called_once()
+    assert container.exec.call_args.args[0] == [wazuh.INGEST_MAINTENANCE_COMMAND]
+    assert container.exec.call_args.kwargs["user"] == wazuh.RSYSLOG_USER
+    assert container.exec.call_args.kwargs["group"] == wazuh.WAZUH_GROUP
+    assert container.exec.call_args.kwargs["working_dir"] == "/"
+
+
+def test_initialize_ingest_files_tolerates_failure() -> None:
+    """
+    arrange: a container where the maintenance command fails.
+    act: initialize the ingest files.
+    assert: no exception is raised.
+    """
+    container = unittest.mock.MagicMock()
+    container.exec.return_value.wait_output.side_effect = ops.pebble.ExecError(
+        [wazuh.INGEST_MAINTENANCE_COMMAND], 1, "", "boom"
+    )
+
+    wazuh.initialize_ingest_files(container)
+
+
+def test_initialize_ingest_files_tolerates_pebble_api_error() -> None:
+    """
+    arrange: a container where Pebble refuses to run the maintenance command.
+    act: initialize the ingest files.
+    assert: no exception is raised, so the reconciliation is not interrupted.
+    """
+    container = unittest.mock.MagicMock()
+    container.exec.side_effect = ops.pebble.APIError(
+        {}, 500, "Internal Server Error", 'cannot call exec: home directory "/home/syslog"'
+    )
+
+    wazuh.initialize_ingest_files(container)
