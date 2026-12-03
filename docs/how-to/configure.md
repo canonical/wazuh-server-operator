@@ -65,16 +65,43 @@ container filesystem will be deleted if they are not in the repository. For all
 other paths, pre-existing files will not be deleted - though they may be
 overwritten.
 
-The default `etc/rsyslog.d/wazuh.conf` writes incoming logs to
-`/var/log/collectors/rsyslog/rsyslog-YYYY-MM-DD-HH.log` files, one per hour,
-which the charm configures Wazuh to read. The charm runs the
+### Incoming logs and ingest files
+
+By default, `etc/rsyslog.d/wazuh.conf` writes incoming logs to one file per
+hour, `/var/log/collectors/rsyslog/rsyslog-YYYY-MM-DD-HH.log`. The charm
+configures Wazuh to read these files and runs the
 `/usr/local/bin/rsyslog-ingest-maintenance` program every 30 seconds, through a
-Pebble check, to create these files in advance and delete them once Wazuh has
-read them. If you override this file and still write incoming logs to disk, keep
-these file names; otherwise, the files are neither read nor cleaned up. The
-charm adds the `<localfile>` block that reads these files to `ossec.conf` unless
-your `etc/ossec.conf` already has one for `/var/log/collectors/rsyslog/rsyslog-*.log`,
-which you can use to customise how they are read.
+Pebble check, to:
+
+- create the current and next hour's files in advance, so that Wazuh reads each
+  file from its start;
+- delete a file once its hour is over and Wazuh has read it completely;
+- delete the oldest finished files, even if Wazuh has not read them yet, when
+  the ingest files use more than 80% of the volume.
+
+If your repository overrides `etc/rsyslog.d/wazuh.conf` and still writes
+incoming logs to disk, keep writing to
+`/var/log/collectors/rsyslog/rsyslog-YYYY-MM-DD-HH.log` (one file per hour, with
+these exact names). Otherwise the charm does not configure Wazuh to read your files and does not
+clean them up, so they grow until the volume is full. A file that still writes to
+the previous `rsyslog.log` is in this situation.
+
+The charm adds a `<localfile>` block that reads the hourly files to
+`var/ossec/etc/ossec.conf`, unless your `ossec.conf` already has one whose
+`<location>` is exactly `/var/log/collectors/rsyslog/rsyslog-*.log`. A block with
+a different location, such as `/var/log/collectors/rsyslog/*.log`, is not
+detected: the charm still adds its own block, and Wazuh may read the files twice.
+To customise how the files are read, provide your own block with that exact
+location and include `<only-future-events max-size="2GB">no</only-future-events>`.
+With it, Wazuh resumes from where it stopped after a restart, and only skips the
+backlog if it is more than 2GB. Without it, Wazuh reads newly discovered files
+from their end and can lose messages.
+
+The charm also raises Wazuh's internal queue sizes in
+`var/ossec/etc/local_internal_options.conf`, for the options that your
+repository does not already set: `logcollector.queue_size`,
+`analysisd.decode_event_queue_size` and `analysisd.archives_queue_size`. Set
+them in your own file to use other values.
 
 `etc/internal_options.conf` is never deleted, even if your repository does not
 include it: the container always keeps the stock file that matches its Wazuh

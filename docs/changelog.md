@@ -15,16 +15,17 @@ Each revision is versioned by the date of the revision.
 ## 2026-11-24
 
 - Stop the raw rsyslog ingest file (`/var/log/collectors/rsyslog/rsyslog.log`)
-  from growing unbounded and filling up the "data" storage volume. rsyslog now
-  writes one file per hour (`rsyslog-YYYY-MM-DD-HH.log`), which Wazuh reads
-  through a `<localfile>` block added to `ossec.conf` by the charm, unless the
-  custom configuration repository already provides one for these files, so
-  that it can be customised. This also makes Wazuh read the forwarded syslog
-  messages by default. Fixes #446. The charm also
-  runs a maintenance program every 30 seconds, through a Pebble check, that
-  creates each file in advance, deletes it once Wazuh has read it completely, and
-  deletes the oldest files, even if unread, when the ingest files use more than
-  80% of the volume.
+  from growing unbounded and filling up the "data" storage volume:
+  - rsyslog now writes one file per hour (`rsyslog-YYYY-MM-DD-HH.log`).
+  - The charm adds a `<localfile>` block that reads these files to `ossec.conf`,
+    unless your custom configuration repository already provides one with the
+    location `/var/log/collectors/rsyslog/rsyslog-*.log`, so that it can be
+    customised. This also makes Wazuh read the forwarded syslog messages by
+    default.
+  - A maintenance program, run every 30 seconds through a Pebble check, creates
+    each file in advance, deletes it once Wazuh has read it completely, and
+    deletes the oldest files, even if unread, when the ingest files use more
+    than 80% of the volume.
 - Raise Wazuh's internal queue sizes in `local_internal_options.conf`, unless
   already set, so that Wazuh drops fewer events during bursts, such as when it
   reads a backlog from the ingest files after a restart:
@@ -39,8 +40,9 @@ Each revision is versioned by the date of the revision.
   - The previous `rsyslog.log` file is no longer written to. It is deleted
     automatically only when the ingest files use more than 80% of the volume and
     it has not been written to for an hour; you can delete it manually.
-  - If your `custom-config-repository` overrides `etc/rsyslog.d/wazuh.conf`, a
-    file that still writes to `rsyslog.log` keeps growing unbounded.
+  - If your `custom-config-repository` overrides `etc/rsyslog.d/wazuh.conf`, make
+    it write the hourly files described above: a file that still writes to
+    `rsyslog.log` keeps growing unbounded.
 - Add a Metrics reference page listing the metrics exposed by the Wazuh exporter.
 - Update Wazuh manager to 4.14.11.
 - Track Wazuh manager patch releases with Renovate.
