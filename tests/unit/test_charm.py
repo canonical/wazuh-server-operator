@@ -230,6 +230,11 @@ def test_reconcile_reaches_active_status_when_repository_and_password_configured
     )
     get_version_mock.assert_called_with(container)
     assert harness.model.unit.status.name == ops.ActiveStatus().name
+    filebeat_service = harness.get_container_pebble_plan("wazuh-server").services["filebeat"]
+    assert filebeat_service.command == (
+        "/usr/local/bin/filebeat-start --path.home /usr/share/filebeat "
+        "--path.config /etc/filebeat --path.data /var/lib/filebeat --path.logs /var/log/filebeat"
+    )
 
 
 # pylint: disable=too-many-arguments, too-many-positional-arguments

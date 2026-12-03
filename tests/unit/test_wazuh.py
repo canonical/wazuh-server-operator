@@ -682,3 +682,59 @@ def test_filebeat_start_without_registry(tmp_path: Path) -> None:
     result = _run_filebeat_start(tmp_path, tmp_path / "missing", tmp_path / "missing-logs")
 
     assert "started --path.home /home" in result.stdout
+
+
+def test_filebeat_start_keeps_up_to_date_registry(tmp_path: Path) -> None:
+    """
+    arrange: a Filebeat registry already referencing the current device number.
+    act: run the Filebeat wrapper.
+    assert: the registry is not rewritten and Filebeat is started.
+    """
+    registry = tmp_path / "registry"
+    registry.mkdir()
+    device = tmp_path.stat().st_dev
+    content = (
+        f'{{"k":"filebeat::logs::native::22-{device}","v":{{"id":"native::22-{device}",'
+        f'"FileStateOS":{{"inode":22,"device":{device}}},"offset":5}}}}\n'
+    )
+    log_file = registry / "log.json"
+    log_file.write_text(content, encoding="utf-8")
+    os.utime(log_file, ns=(0, 0))
+
+    result = _run_filebeat_start(tmp_path, registry, tmp_path)
+
+    assert log_file.read_text(encoding="utf-8") == content
+    assert log_file.stat().st_mtime_ns == 0
+    assert "updated device number" not in result.stderr
+    assert "started --path.home /home" in result.stdout
+
+
+def test_filebeat_start_defaults_match_filebeat_command() -> None:
+    """
+    arrange: read the Filebeat wrapper and the Filebeat command used by the charm.
+    act: extract the default binary and registry paths of the wrapper.
+    assert: they match the binary and data path of the Filebeat command.
+    """
+    script = FILEBEAT_START_SCRIPT.read_text(encoding="utf-8")
+    data_path = wazuh.FILEBEAT_CMD[wazuh.FILEBEAT_CMD.index("--path.data") + 1]
+
+    assert f'FILEBEAT_BIN="${{FILEBEAT_BIN:-{wazuh.FILEBEAT_CMD[0]}}}"' in script
+    assert (
+        f'FILEBEAT_REGISTRY_DIR="${{FILEBEAT_REGISTRY_DIR:-{data_path}/registry/filebeat}}"'
+        in script
+    )
+
+
+def test_filebeat_start_is_installed_by_the_rock() -> None:
+    """
+    arrange: load the rockcraft definition.
+    act: look up where the Filebeat wrapper is installed.
+    assert: it is installed at the path used by the charm.
+    """
+    rockcraft = yaml.safe_load(
+        (FILEBEAT_START_SCRIPT.parent / "rockcraft.yaml").read_text(encoding="utf-8")
+    )
+    part = rockcraft["parts"]["filebeat-wrapper"]
+
+    assert "/" + part["organize"]["filebeat-start.sh"] == wazuh.FILEBEAT_START_CMD
+    assert "/" + part["stage"][0] == wazuh.FILEBEAT_START_CMD
