@@ -117,6 +117,7 @@ def test_no_logs_ca_cert_reaches_blocked_status(state_from_charm_mock, *_):
 
 
 # pylint: disable=too-many-arguments, too-many-locals, too-many-positional-arguments
+@patch.object(wazuh, "initialize_ingest_files")
 @patch.object(wazuh, "sync_filebeat_config")
 @patch.object(wazuh, "sync_wazuh_config_files")
 @patch.object(wazuh, "create_api_user")
@@ -179,7 +180,7 @@ def test_reconcile_reaches_active_status_when_repository_and_password_configured
         opencti_token=opencti_token,
         opencti_url=opencti_url,
     )
-    get_version_mock.return_value = "v4.14.10"
+    get_version_mock.return_value = "v4.14.11"
     filebeat_csr_mock.return_value = b""
     harness = Harness(WazuhServerCharm)
     harness.set_model_name("wazuh-server")
@@ -237,6 +238,7 @@ def test_reconcile_reaches_active_status_when_repository_and_password_configured
 @patch.object(wazuh, "create_api_user")
 @patch.object(wazuh, "authenticate_user")
 @patch.object(wazuh, "change_api_password")
+@patch.object(wazuh, "initialize_ingest_files")
 @patch.object(State, "from_charm")
 @patch.object(wazuh, "pull_config_repo")
 @patch.object(wazuh, "sync_wazuh_config_files")
@@ -288,7 +290,7 @@ def test_reconcile_reaches_active_status_when_repository_and_password_not_config
         ),
         custom_config_ssh_key=None,
     )
-    get_version_mock.return_value = "v4.14.10"
+    get_version_mock.return_value = "v4.14.11"
     filebeat_csr_mock.return_value = b""
     harness = Harness(WazuhServerCharm)
     harness.set_model_name("wazuh-server")

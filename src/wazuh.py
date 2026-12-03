@@ -30,6 +30,8 @@ logging.getLogger("urllib3").setLevel(logging.WARNING)
 
 CONTAINER_NAME = "wazuh-server"
 INGEST_LOG_DIR = "/var/log/collectors/rsyslog"  # logs intended for ingestion
+INGEST_LOG_FILES = INGEST_LOG_DIR + "/rsyslog-*.log"  # hourly files written by rsyslog
+INGEST_MAINTENANCE_COMMAND = "/usr/local/bin/rsyslog-ingest-maintenance"
 REPOSITORY_PATH = "/root/repository"
 KNOWN_HOSTS_PATH = "/root/.ssh/known_hosts"
 RSA_PATH = "/root/.ssh/id_rsa"
@@ -40,6 +42,17 @@ API_PORT = 55000
 AUTH_ENDPOINT = f"https://localhost:{API_PORT}/security/user/authenticate"
 WAZUH_CONF_PATH = "/var/ossec"
 OSSEC_CONF_PATH = Path(WAZUH_CONF_PATH, "etc/ossec.conf")
+LOCAL_INTERNAL_OPTIONS_PATH = Path(WAZUH_CONF_PATH, "etc/local_internal_options.conf")
+# Internal options set by the charm, unless already set by the custom configuration repository
+DEFAULT_INTERNAL_OPTIONS = {
+    # Buffer the ingest backlog read after a restart instead of dropping lines once full
+    "logcollector.queue_size": "220000",
+    # Raw events waiting to be decoded: absorb a full logcollector burst instead of dropping
+    "analysisd.decode_event_queue_size": "220000",
+    # Analysed events waiting to be written to the archives; much larger per event than raw
+    # lines, so only double the default
+    "analysisd.archives_queue_size": "32768",
+}
 WAZUH_INTEGRATIONS_PATH = WAZUH_CONF_PATH + "/integrations"
 WAZUH_SHARED_DEFAULT_GROUP_PATH = WAZUH_CONF_PATH + "/etc/shared/default"
 REPO_WAZUH_CONF_PATH = REPOSITORY_PATH + WAZUH_CONF_PATH
@@ -255,6 +268,22 @@ def sync_ossec_conf(  # pylint: disable=too-many-locals, too-many-arguments  # n
         new_host.text = f"https://{ip_port}"
         hosts[0].append(new_host)
 
+    # Add the <localfile> block unless one already reads the ingest files (for example, when a
+    # custom-config-repository provides one), so that it can be customised. This must come
+    # before the cluster and vulnerability-detection blocks, which are removed and re-appended
+    # on every sync, to keep the element order (and so the file) stable.
+    if not ossec_config_tree.xpath(f"/root/ossec_config/localfile[location='{INGEST_LOG_FILES}']"):
+        # Resume from the last read position after a restart, unless over 2GB behind
+        ossec_config_tree.xpath("//ossec_config")[0].append(
+            etree.fromstring(
+                "<localfile>"
+                "<log_format>syslog</log_format>"
+                f"<location>{INGEST_LOG_FILES}</location>"
+                '<only-future-events max-size="2GB">no</only-future-events>'
+                "</localfile>"
+            )
+        )
+
     if cluster := ossec_config_tree.xpath("/root/ossec_config/cluster"):
         cluster[0].getparent().remove(cluster[0])
 
@@ -401,6 +430,46 @@ def sync_certificates(  # pylint: disable=too-many-arguments,too-many-positional
     if made_change:
         logger.info("installed certificates to %s", path)
     return made_change
+
+
+def sync_local_internal_options(container: ops.Container) -> bool:
+    """Add the charm's default internal options that are not already set.
+
+    Arguments:
+        container: the container for which to update the internal options.
+
+    Returns:
+        bool: True if the internal options were updated, False if already synced
+    """
+    current_value = ""
+    if container.exists(LOCAL_INTERNAL_OPTIONS_PATH):
+        current_value = container.pull(LOCAL_INTERNAL_OPTIONS_PATH, encoding="utf-8").read()
+    configured = {
+        line.split("=", 1)[0].strip()
+        for line in current_value.splitlines()
+        if "=" in line and not line.lstrip().startswith("#")
+    }
+    missing = [
+        f"{key}={value}"
+        for key, value in DEFAULT_INTERNAL_OPTIONS.items()
+        if key not in configured
+    ]
+    if not missing:
+        logger.debug("local internal options already up to date")
+        return False
+    if current_value and not current_value.endswith("\n"):
+        current_value += "\n"
+    logger.info("adding internal options %s", missing)
+    container.push(
+        LOCAL_INTERNAL_OPTIONS_PATH,
+        current_value + "\n".join(missing) + "\n",
+        encoding="utf-8",
+        user="root",
+        group=WAZUH_GROUP,
+        make_dirs=True,
+        permissions=0o640,
+    )
+    return True
 
 
 def sync_agent_password(container: ops.Container, password: str) -> bool:
@@ -753,8 +822,8 @@ def ensure_log_ingestion_dir(container: ops.Container) -> bool:
     """
     made_changes = False
     permissions = 0o750
-    user = "syslog"
-    group = "wazuh"
+    user = RSYSLOG_USER
+    group = WAZUH_GROUP
     if not container.isdir(INGEST_LOG_DIR):
         made_changes = True
         container.make_dir(
@@ -768,6 +837,29 @@ def ensure_log_ingestion_dir(container: ops.Container) -> bool:
         container, INGEST_LOG_DIR, permissions, user, group
     )
     return made_changes
+
+
+def initialize_ingest_files(container: ops.Container) -> None:
+    """Pre-create the hourly ingest files before rsyslog and Wazuh are (re)started.
+
+    wazuh-logcollector reads newly discovered files from their end, so the current hour's file
+    must exist, empty, before rsyslog starts writing to it. A failure is only logged: the
+    periodic Pebble check runs the same maintenance and reports persistent failures.
+
+    Args:
+        container: the container holding the ingest directory.
+    """
+    try:
+        container.exec(
+            [INGEST_MAINTENANCE_COMMAND],
+            user=RSYSLOG_USER,
+            group=WAZUH_GROUP,
+            # The syslog user has no home directory, which Pebble would otherwise use
+            working_dir="/",
+            timeout=20,
+        ).wait_output()
+    except (ops.pebble.ExecError, ops.pebble.APIError, ops.pebble.ChangeError) as ex:
+        logger.warning("Failed to initialize the ingest files: %s", ex)
 
 
 def ensure_ossec_logs_dir(container: ops.Container) -> bool:
