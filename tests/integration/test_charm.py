@@ -49,6 +49,7 @@ logger = logging.getLogger(__name__)
 WAIT_TIMEOUT = 1400
 ACTION_TIMEOUT = 600
 FILEBEAT_FLUSH_DELAY = 10
+POD_REPLACEMENT_TIMEOUT = 300
 RELATION_DATA_TIMEOUT = 180
 
 CHARMCRAFT = yaml.safe_load(Path("./charmcraft.yaml").read_text(encoding="utf-8"))
@@ -69,11 +70,31 @@ def wait_all_active(juju: jubilant.Juju, *apps: str) -> None:
     )
 
 
+def get_pod_uid(pod_name: str, namespace: str) -> str | None:
+    """Get the UID of a pod, or None if the pod does not exist."""
+    try:
+        return str(
+            sh.kubectl.get.pod(pod_name, "-o", "jsonpath={.metadata.uid}", namespace=namespace)
+        ).strip()
+    except sh.ErrorReturnCode:
+        return None
+
+
 def delete_pod_and_wait(juju: jubilant.Juju, unit: str, application: str) -> None:
-    """Delete the pod of a unit and wait for the replacement to be ready and active."""
+    """Delete the pod of a unit and wait for the replacement to be ready and active.
+
+    The StatefulSet controller recreates the pod asynchronously, so wait for a pod with a new
+    UID to exist before waiting for it to be ready: `kubectl wait` fails with NotFound if the
+    replacement has not been created yet, and would succeed on the pod being deleted.
+    """
     namespace = model_name(juju)
     pod_name = unit.replace("/", "-")
+    old_uid = get_pod_uid(pod_name, namespace)
     sh.kubectl.delete.pod(pod_name, namespace=namespace)
+    deadline = time.monotonic() + POD_REPLACEMENT_TIMEOUT
+    while get_pod_uid(pod_name, namespace) in (None, old_uid):
+        assert time.monotonic() < deadline, f"Pod {pod_name} was not replaced"
+        time.sleep(1)
     sh.kubectl.wait(
         f"pod/{pod_name}",
         "--for=condition=Ready",
