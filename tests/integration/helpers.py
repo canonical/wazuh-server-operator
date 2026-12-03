@@ -69,21 +69,22 @@ async def get_api_credentials(unit: Unit) -> dict[str, str]:
     Raises:
         AssertionError: if any user's credential cannot be read from the secret.
     """
-    credentials: dict[str, str] = {}
-    for username in state.WAZUH_USERS:
-        action = await unit.run(
-            f"secret-get --refresh --label {state.WAZUH_API_CREDENTIAL_SECRET_LABEL} | "
-            f"grep -oP '{username}: \\K.*'",
-            timeout=10,
+    action = await unit.run(
+        f"secret-get --refresh --label {state.WAZUH_API_CREDENTIAL_SECRET_LABEL} --format json",
+        timeout=10,
+    )
+    await action.wait()
+    if action.results.get("return-code") != 0:
+        raise AssertionError(
+            "Failed to read the API credentials secret: "
+            f"{action.results.get('stderr') or action.results.get('stdout')}"
         )
-        await action.wait()
-        if action.results.get("return-code") != 0:
-            raise AssertionError(
-                f"Failed to read credential for user {username} from the secret: "
-                f"{action.results.get('stderr') or action.results.get('stdout')}"
-            )
-        credentials[username] = action.results["stdout"].strip()
-    return credentials
+    # Parse JSON: the default YAML output quotes passwords starting with special characters.
+    content = json.loads(action.results["stdout"])
+    missing = [username for username in state.WAZUH_USERS if not content.get(username)]
+    if missing:
+        raise AssertionError(f"Failed to read credentials for users {missing} from the secret")
+    return {username: content[username] for username in state.WAZUH_USERS}
 
 
 async def get_api_credentials_revision(model: Model) -> int:
