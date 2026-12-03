@@ -2,9 +2,18 @@ name: Update Terraform documentation
 
 on:
   pull_request:
+    paths:
+      - "terraform/**"
+      - ".github/workflows/terraform-docs.yaml"
   push:
     branches:
       - main
+    paths:
+      - "terraform/**"
+
+permissions:
+  contents: write
+  pull-requests: write
 
 jobs:
   terraform-docs:
