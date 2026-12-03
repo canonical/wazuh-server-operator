@@ -257,6 +257,7 @@ class WazuhServerCharm(CharmBaseWithState):
             group=wazuh.RSYSLOG_USER,
         )
         changed_filesystem = wazuh.ensure_log_ingestion_dir(container)
+        wazuh.initialize_ingest_files(container)
         if any((updated_config, changed_certs, changed_filesystem)):
             self._restart_service(container, RSYSLOG_SERVICE_NAME)
 

@@ -55,11 +55,7 @@ def _size(path: Path) -> int:
 
 
 def run_once(now: datetime.datetime) -> None:
-    """Pre-create the current and next hour's files and clean up finished ones."""
-    hour = now.replace(minute=0, second=0, microsecond=0)
-    for path in (path_for(hour), path_for(hour + HOUR)):
-        path.touch(mode=0o640)
-
+    """Clean up finished files and pre-create the current and next hour's files."""
     offsets = read_offsets()
     # Names sort chronologically: files up to the last hour that ended before the grace period
     last_finished = path_for(now - GRACE - HOUR).name
@@ -93,6 +89,11 @@ def run_once(now: datetime.datetime) -> None:
             f"Ingest files over {MAX_USAGE:.0%} of the volume: "
             f"deleted {path} ({size} bytes, {unread} not read by Wazuh)",
         )
+
+    # Done last so that a full volume does not prevent the cleanup above from freeing space
+    hour = now.replace(minute=0, second=0, microsecond=0)
+    for path in (path_for(hour), path_for(hour + HOUR)):
+        path.touch(mode=0o640)
 
 
 def main() -> int:

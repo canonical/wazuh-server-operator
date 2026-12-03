@@ -839,6 +839,27 @@ def ensure_log_ingestion_dir(container: ops.Container) -> bool:
     return made_changes
 
 
+def initialize_ingest_files(container: ops.Container) -> None:
+    """Pre-create the hourly ingest files before rsyslog and Wazuh are (re)started.
+
+    wazuh-logcollector reads newly discovered files from their end, so the current hour's file
+    must exist, empty, before rsyslog starts writing to it. A failure is only logged: the
+    periodic Pebble check runs the same maintenance and reports persistent failures.
+
+    Args:
+        container: the container holding the ingest directory.
+    """
+    try:
+        container.exec(
+            [INGEST_MAINTENANCE_COMMAND],
+            user=RSYSLOG_USER,
+            group=WAZUH_GROUP,
+            timeout=20,
+        ).wait_output()
+    except (ops.pebble.ExecError, ops.pebble.ChangeError) as ex:
+        logger.warning("Failed to initialize the ingest files: %s", ex)
+
+
 def ensure_ossec_logs_dir(container: ops.Container) -> bool:
     """Configure the filesystem to enable writing ossec logs to disk.
 

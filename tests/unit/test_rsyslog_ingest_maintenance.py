@@ -223,3 +223,25 @@ def test_vanishing_file_is_tolerated(directory: Path, monkeypatch: pytest.Monkey
     monkeypatch.setattr(Path, "stat", stat)
 
     maintenance.run_once(NOW)
+
+
+def test_cleanup_runs_before_precreation_on_a_full_volume(
+    directory: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """
+    arrange: a full volume holding a finished, fully read file, where creating files fails.
+    act: run a maintenance pass.
+    assert: the finished file is deleted before the pass fails on creating the new files.
+    """
+    path = _write(directory, 11, "a\n")
+    _write_status({path: 2})
+
+    def touch(self: Path, *args, **kwargs):  # type: ignore[no-untyped-def]
+        raise OSError(28, "No space left on device", str(self))
+
+    monkeypatch.setattr(Path, "touch", touch)
+
+    with pytest.raises(OSError):
+        maintenance.run_once(NOW)
+
+    assert not path.exists()

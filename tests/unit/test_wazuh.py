@@ -747,3 +747,33 @@ def test_get_version() -> None:
     container = harness.charm.unit.get_container("wazuh-server")
     version = wazuh.get_version(container)
     assert version == "v4.14.11"
+
+
+def test_initialize_ingest_files_runs_maintenance_as_rsyslog_user() -> None:
+    """
+    arrange: a container.
+    act: initialize the ingest files.
+    assert: the maintenance command runs as the user and group rsyslog writes the files as.
+    """
+    container = unittest.mock.MagicMock()
+
+    wazuh.initialize_ingest_files(container)
+
+    container.exec.assert_called_once()
+    assert container.exec.call_args.args[0] == [wazuh.INGEST_MAINTENANCE_COMMAND]
+    assert container.exec.call_args.kwargs["user"] == wazuh.RSYSLOG_USER
+    assert container.exec.call_args.kwargs["group"] == wazuh.WAZUH_GROUP
+
+
+def test_initialize_ingest_files_tolerates_failure() -> None:
+    """
+    arrange: a container where the maintenance command fails.
+    act: initialize the ingest files.
+    assert: no exception is raised.
+    """
+    container = unittest.mock.MagicMock()
+    container.exec.return_value.wait_output.side_effect = ops.pebble.ExecError(
+        [wazuh.INGEST_MAINTENANCE_COMMAND], 1, "", "boom"
+    )
+
+    wazuh.initialize_ingest_files(container)
