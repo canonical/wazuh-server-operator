@@ -48,6 +48,18 @@ if [[ "$IP" =~ ":" ]]; then
     IP="[$IP]"
 fi
 
+echo "Waiting for the OpenSearch API to be reachable"
+num_retries=0
+until curl -ksf -o /dev/null -u "$CREDS" "https://$IP:9200/_cluster/health"; do
+  if [[ $num_retries -ge 40 ]]; then
+    echo "OpenSearch API still not reachable at $IP:9200, exiting"
+    exit 1
+  fi
+  echo "OpenSearch API not reachable yet, waiting 15s"
+  num_retries=$((num_retries + 1))
+  sleep 15
+done
+
 echo "Updating cluster to not have replicates for new indices"
 REQ='{ "index_patterns": ["*"], "template": { "settings": { "number_of_replicas": 0 } } }'
 curl -k -u "$CREDS" -X PUT "https://$IP:9200/_index_template/charmed-index-tpl" -H "Content-Type: application/json" -d "$REQ"

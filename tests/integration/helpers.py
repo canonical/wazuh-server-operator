@@ -3,7 +3,6 @@
 
 """Integration test helpers."""
 
-import asyncio
 import base64
 import datetime
 import json
@@ -13,16 +12,13 @@ import ssl
 import time
 from pathlib import Path
 
+import jubilant
 import requests
 import sh
-import yaml
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 from cryptography.x509.oid import NameOID
-from juju.application import Application
-from juju.model import Model
-from juju.unit import Unit
 from tenacity import (
     RetryCallState,
     retry,
@@ -38,29 +34,94 @@ import wazuh
 
 logger = logging.getLogger(__name__)
 
+PEBBLE_EXEC = "PEBBLE_SOCKET=/charm/containers/wazuh-server/pebble.socket /charm/bin/pebble exec"
 
-async def get_leader(application: Application) -> Unit:
+
+def model_name(juju: jubilant.Juju) -> str:
+    """Return the model name of a Jubilant instance without its controller prefix.
+
+    Args:
+        juju: the Jubilant instance.
+
+    Returns:
+        the bare model name, which is also the Kubernetes namespace for k8s models.
+    """
+    assert juju.model
+    return juju.model.split(":")[-1]
+
+
+def all_active_and_idle(status: jubilant.Status, *apps: str) -> bool:
+    """Return whether the applications are active with no hooks running.
+
+    Args:
+        status: the Juju status.
+        apps: the applications to check.
+
+    Returns:
+        True if all units of the applications are active and their agents idle.
+    """
+    return jubilant.all_active(status, *apps) and jubilant.all_agents_idle(status, *apps)
+
+
+def all_units_active(status: jubilant.Status, *apps: str) -> bool:
+    """Return whether every unit of the applications is active, ignoring the application status.
+
+    The single-node wazuh-indexer reports a blocked application status because of unassigned
+    replica shards, while its unit stays active.
+
+    Args:
+        status: the Juju status.
+        apps: the applications to check.
+
+    Returns:
+        True if all applications have units and all of them are active.
+    """
+    return all(
+        app in status.apps
+        and status.apps[app].units
+        and all(unit.is_active for unit in status.apps[app].units.values())
+        for app in apps
+    )
+
+
+def get_units(juju: jubilant.Juju, app: str) -> list[str]:
+    """Return the sorted unit names of an application.
+
+    Args:
+        juju: the Jubilant instance.
+        app: the application name.
+
+    Returns:
+        the unit names, ordered by unit number.
+    """
+    units = juju.status().apps[app].units
+    return sorted(units, key=lambda name: int(name.rsplit("/", 1)[1]))
+
+
+def get_leader(juju: jubilant.Juju, app: str) -> str:
     """Return the leader unit of an application.
 
     Args:
-        application: the Juju application.
+        juju: the Jubilant instance.
+        app: the application name.
 
     Returns:
-        the leader unit.
+        the name of the leader unit.
 
     Raises:
         AssertionError: if no leader unit can be found.
     """
-    for unit in application.units:
-        if await unit.is_leader_from_status():
-            return unit
-    raise AssertionError(f"Could not find leader unit for application {application.name}")
+    for name, unit in juju.status().apps[app].units.items():
+        if unit.leader:
+            return name
+    raise AssertionError(f"Could not find leader unit for application {app}")
 
 
-async def get_api_credentials(unit: Unit) -> dict[str, str]:
+def get_api_credentials(juju: jubilant.Juju, unit: str) -> dict[str, str]:
     """Fetch the Wazuh API credentials from the Juju secret on a unit.
 
     Args:
+        juju: the Jubilant instance.
         unit: the unit to run the secret-get command on.
 
     Returns:
@@ -69,29 +130,30 @@ async def get_api_credentials(unit: Unit) -> dict[str, str]:
     Raises:
         AssertionError: if any user's credential cannot be read from the secret.
     """
-    action = await unit.run(
-        f"secret-get --refresh --label {state.WAZUH_API_CREDENTIAL_SECRET_LABEL} --format json",
-        timeout=10,
-    )
-    await action.wait()
-    if action.results.get("return-code") != 0:
-        raise AssertionError(
-            "Failed to read the API credentials secret: "
-            f"{action.results.get('stderr') or action.results.get('stdout')}"
+    try:
+        task = juju.exec(
+            f"secret-get --refresh --label {state.WAZUH_API_CREDENTIAL_SECRET_LABEL} "
+            "--format json",
+            unit=unit,
+            wait=10,
         )
-    # Parse JSON: the default YAML output quotes passwords starting with special characters.
-    content = json.loads(action.results["stdout"])
+    except jubilant.TaskError as exc:
+        raise AssertionError(
+            f"Failed to read the API credentials secret: {exc.task.stderr or exc.task.stdout}"
+        ) from exc
+    # Parse JSON: the YAML output quotes passwords starting with special characters.
+    content = json.loads(task.stdout)
     missing = [username for username in state.WAZUH_USERS if not content.get(username)]
     if missing:
-        raise AssertionError(f"Failed to read credentials for users {missing} from the secret")
+        raise AssertionError(f"Credentials missing from the secret for users: {missing}")
     return {username: content[username] for username in state.WAZUH_USERS}
 
 
-async def get_api_credentials_revision(model: Model) -> int:
+def get_api_credentials_revision(juju: jubilant.Juju) -> int:
     """Return the latest revision of the Wazuh API credentials secret.
 
     Args:
-        model: the Juju model.
+        juju: the Jubilant instance.
 
     Returns:
         the latest revision number of the secret.
@@ -99,10 +161,9 @@ async def get_api_credentials_revision(model: Model) -> int:
     Raises:
         AssertionError: if the secret is not found.
     """
-    secrets = await model.list_secrets()
-    for secret in secrets:
+    for secret in juju.secrets():
         if secret.label == state.WAZUH_API_CREDENTIAL_SECRET_LABEL:
-            return secret.latest_revision
+            return secret.revision
     raise AssertionError(f"Secret with label {state.WAZUH_API_CREDENTIAL_SECRET_LABEL} not found")
 
 
@@ -160,11 +221,12 @@ def authenticate_wazuh_api(api_ip: str, username: str, password: str) -> request
     )
 
 
-async def get_unit_ip(unit: Unit) -> str:
+def get_unit_ip(juju: jubilant.Juju, unit: str) -> str:
     """Return the pod IP address of a unit.
 
     Args:
-        unit: the unit.
+        juju: the Jubilant instance.
+        unit: the unit name.
 
     Returns:
         the IPv4 address of the unit's eth0 interface.
@@ -172,17 +234,19 @@ async def get_unit_ip(unit: Unit) -> str:
     Raises:
         AssertionError: if the address cannot be determined.
     """
-    action = await unit.run("ip -o -4 addr show dev eth0 | grep -oP 'inet \\K[^/]+'", timeout=10)
-    await action.wait()
-    code = action.results.get("return-code")
-    stdout = action.results.get("stdout")
-    assert code == 0 and stdout, (
-        f"Failed to get IP of unit {unit.name}: {action.results.get('stderr') or stdout}"
-    )
-    return stdout.strip()
+    try:
+        task = juju.exec(
+            "ip -o -4 addr show dev eth0 | grep -oP 'inet \\K[^/]+'", unit=unit, wait=10
+        )
+    except jubilant.TaskError as exc:
+        raise AssertionError(
+            f"Failed to get IP of unit {unit}: {exc.task.stderr or exc.task.stdout}"
+        ) from exc
+    assert task.stdout.strip(), f"Failed to get IP of unit {unit}: empty output"
+    return task.stdout.strip()
 
 
-async def append_wazuh_alert(unit: Unit, event_token: str) -> None:
+def append_wazuh_alert(juju: jubilant.Juju, unit: str, event_token: str) -> None:
     """Append an indexable event to the alerts file watched by Filebeat."""
     timestamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f")
     event = json.dumps(
@@ -209,25 +273,26 @@ async def append_wazuh_alert(unit: Unit, event_token: str) -> None:
         "/charm/bin/pebble exec -- sh -c "
         f"'printf %s {encoded_event} | base64 -d >> /var/ossec/logs/alerts/alerts.json'"
     )
-    action = await unit.run(command, timeout=10)
-    await action.wait()
-    if action.results.get("return-code") != 0:
-        raise RuntimeError(action.results.get("stderr") or action.results)
+    try:
+        juju.exec(command, unit=unit, wait=10)
+    except jubilant.TaskError as exc:
+        raise RuntimeError(exc.task.stderr or exc.task.results) from exc
 
-    action = await unit.run(
-        f"{command.rsplit(' sh -c ', 1)[0]} grep -F -- {event_token} "
-        "/var/ossec/logs/alerts/alerts.json",
-        timeout=10,
-    )
-    await action.wait()
-    if action.results.get("return-code") != 0:
+    try:
+        juju.exec(
+            f"{command.rsplit(' sh -c ', 1)[0]} grep -F -- {event_token} "
+            "/var/ossec/logs/alerts/alerts.json",
+            unit=unit,
+            wait=10,
+        )
+    except jubilant.TaskError as exc:
         raise RuntimeError(
             "Filebeat checkpoint failed: appended event is absent from alerts.json: "
-            f"{action.results.get('stderr') or action.results}"
-        )
+            f"{exc.task.stderr or exc.task.results}"
+        ) from exc
 
 
-async def filebeat_diagnostics(unit: Unit, event_token: str) -> str:
+def filebeat_diagnostics(juju: jubilant.Juju, unit: str, event_token: str) -> str:
     """Collect Filebeat state when an event does not reach the Indexer."""
     command = (
         "PEBBLE_SOCKET=/charm/containers/wazuh-server/pebble.socket "
@@ -244,16 +309,11 @@ async def filebeat_diagnostics(unit: Unit, event_token: str) -> str:
         'echo "=== recent Filebeat logs ==="; '
         "tail -n 100 /var/log/filebeat/filebeat* 2>&1 || true'"
     )
-    action = await unit.run(command, timeout=30)
-    await action.wait()
-    return "\n".join(
-        part
-        for part in (
-            action.results.get("stdout"),
-            action.results.get("stderr"),
-        )
-        if part
-    )
+    try:
+        task = juju.exec(command, unit=unit, wait=30)
+    except jubilant.TaskError as exc:
+        task = exc.task
+    return "\n".join(part for part in (task.stdout, task.stderr) if part)
 
 
 def count_indexed_events(endpoint: str, password: str, event_token: str) -> int:
@@ -285,16 +345,16 @@ def refresh_wazuh_indices(endpoint: str, password: str) -> None:
     stop=stop_after_delay(120),
     wait=wait_fixed(5),
 )
-async def wait_for_indexed_event(endpoint: str, password: str, event_token: str) -> int:
+def wait_for_indexed_event(endpoint: str, password: str, event_token: str) -> int:
     """Wait until at least one document containing an event token is indexed."""
-    return await asyncio.to_thread(count_indexed_events, endpoint, password, event_token)
+    return count_indexed_events(endpoint, password, event_token)
 
 
-async def get_k8s_service_address(model: Model, service_name: str) -> str:
+def get_k8s_service_address(juju: jubilant.Juju, service_name: str) -> str:
     """Get the address of a LoadBalancer Kubernetes service using kubectl.
 
     Args:
-        model: the Juju model.
+        juju: the Jubilant instance of the Kubernetes model.
         service_name: The name of the Kubernetes service.
 
     Returns:
@@ -302,11 +362,13 @@ async def get_k8s_service_address(model: Model, service_name: str) -> str:
     """
     # sh.kubectl.get.service actually exists
     return sh.kubectl.get.service(  # pylint: disable=no-member
-        service_name, namespace=model.name, o="jsonpath={.status.loadBalancer.ingress[0].ip}"
+        service_name,
+        namespace=model_name(juju),
+        o="jsonpath={.status.loadBalancer.ingress[0].ip}",
     )
 
 
-async def send_syslog_over_tls(
+def send_syslog_over_tls(
     message: str,
     host: str,
     server_ca: str,
@@ -348,12 +410,11 @@ async def send_syslog_over_tls(
     return False
 
 
-async def get_wazuh_ip(model_url: str) -> str:
-    """Returns Wazuh server IP
-    Not sure why: the applications["wazuh-server"].units[0] returns None.
+def get_wazuh_ip(juju: jubilant.Juju) -> str:
+    """Returns Wazuh server IP.
 
     Args:
-        model_url: model containing wazuh-server in format <controller>:<model>
+        juju: the Jubilant instance of the model containing wazuh-server.
 
     Returns:
         str: the IP of the Wazuh server.
@@ -361,27 +422,18 @@ async def get_wazuh_ip(model_url: str) -> str:
     Raises:
         RuntimeError: if the Wazuh server is unreachable.
     """
-    output = sh.juju(  # pylint: disable=no-member
-        "show-unit",
-        "wazuh-server/0",
-        "-m",
-        model_url,
-        format="yaml",
-    )
-    output = yaml.safe_load(output)["wazuh-server/0"]
-    if "address" not in output:
+    address = juju.status().apps["wazuh-server"].units["wazuh-server/0"].address
+    if not address:
         raise RuntimeError("Wazuh server is down, no IP found.")
-    return output["address"]
+    return address
 
 
-async def found_in_logs(
-    pattern: str, model_name: str, unit_name: str, timeout: float = 0.0
-) -> bool:
+def found_in_logs(juju: jubilant.Juju, pattern: str, unit_name: str, timeout: float = 0.0) -> bool:
     """Grep logs on the server to see if a pattern is found.
 
     Args:
+        juju: the Jubilant instance of the model containing the unit.
         pattern: the pattern to look for
-        model_name: the name of the Juju model.
         unit_name: the name of the unit.
         timeout: seconds to keep polling if not found immediately. Defaults to 0 (single check).
 
@@ -391,31 +443,32 @@ async def found_in_logs(
     deadline = time.monotonic() + timeout
     while True:
         try:
-            sh.juju.ssh(  # pylint: disable=no-member
-                "-m",
-                model_name,
-                "--container=wazuh-server",
-                unit_name,
-                f"grep -F -- {pattern} /var/log/collectors/rsyslog/rsyslog-*.log",
+            juju.exec(
+                f"{PEBBLE_EXEC} -- sh -c "
+                f"'grep -F -- {pattern} /var/log/collectors/rsyslog/rsyslog-*.log'",
+                unit=unit_name,
+                wait=30,
             )
             return True
-        except sh.ErrorReturnCode_1:  # pylint: disable=no-member
+        except jubilant.TaskError as exc:
+            if exc.task.return_code != 1:
+                raise
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 return False
-            await asyncio.sleep(min(1.0, remaining))
+            time.sleep(min(1.0, remaining))
 
 
-async def configure_single_node(machine_model_name: str) -> None:
+def configure_single_node(machine_model: str) -> None:
     """Call the shell helper to configure wazuh-indexer for single node mode
 
     Args:
-        machine_model_name: name of the machine model to initially switch to
+        machine_model: name of the machine model, including its controller, to switch to
     """
     logger.info("Configure single node")
     sh.bash(  # pylint: disable=too-many-function-args
         Path(__file__).parent / "config_single_node_index.sh",
-        machine_model_name,
+        machine_model,
     )
 
 
@@ -485,39 +538,31 @@ class RsyslogCertificateAuthority:
         return _pem(leaf)
 
 
-def _run_manual_tls_action(model_url: str, action: str, *params: str) -> dict:
-    output = sh.juju.run(  # pylint: disable=no-member
-        "manual-tls-certificates/0", action, *params, "--no-color", model=model_url, format="yaml"
-    )
-    unit_output = yaml.safe_load(output)["manual-tls-certificates/0"]
-    # juju run exits with 0 even when the action fails, so check its status explicitly.
-    if unit_output.get("status") != "completed":
-        raise RuntimeError(f"Action {action} failed: {unit_output.get('message')}")
-    return unit_output["results"]
-
-
-async def provision_rsyslog_certificates(
-    model_url: str, ca: RsyslogCertificateAuthority, timeout: float = 180.0
+def provision_rsyslog_certificates(
+    juju: jubilant.Juju, ca: RsyslogCertificateAuthority, timeout: float = 180.0
 ) -> int:
     """Sign every outstanding rsyslog CSR through manual-tls-certificates (it never auto-issues).
 
     Polls until at least one certificate has been provided and none remain outstanding.
     """
+    unit = "manual-tls-certificates/0"
     deadline = time.monotonic() + timeout
     num_provided = 0
     while True:
-        results = _run_manual_tls_action(model_url, "get-outstanding-certificate-requests")
+        results = juju.run(unit, "get-outstanding-certificate-requests").results
         requests = json.loads(results["result"])
         for request in requests:
             leaf = ca.sign_csr(request["csr"])
-            _run_manual_tls_action(
-                model_url,
+            juju.run(
+                unit,
                 "provide-certificate",
-                f"relation-id={request['relation_id']}",
-                f"certificate-signing-request={_b64(request['csr'])}",
-                f"certificate={_b64(leaf)}",
-                f"ca-certificate={_b64(ca.root_certificate)}",
-                f"ca-chain={_b64(leaf + ca.ca_chain_pem)}",
+                {
+                    "relation-id": request["relation_id"],
+                    "certificate-signing-request": _b64(request["csr"]),
+                    "certificate": _b64(leaf),
+                    "ca-certificate": _b64(ca.root_certificate),
+                    "ca-chain": _b64(leaf + ca.ca_chain_pem),
+                },
             )
             num_provided += 1
         if num_provided and not requests:
@@ -526,4 +571,4 @@ async def provision_rsyslog_certificates(
             raise TimeoutError(
                 f"Provided only {num_provided} rsyslog certificate(s) before timeout"
             )
-        await asyncio.sleep(5)
+        time.sleep(5)

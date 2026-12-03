@@ -3,33 +3,38 @@
 
 """General configuration module for integration tests."""
 
-import asyncio
-import itertools
 import json
 import logging
-import secrets
-import typing
 from pathlib import Path
+from typing import TYPE_CHECKING
 
+import jubilant
 import pytest
-import pytest_asyncio
-from juju.application import Application
-from juju.model import Controller, Model
-from juju.relation import Endpoint
-from pytest_operator.plugin import OpsTest
+import pytest_jubilant
 
 from tests.integration.helpers import (
     RsyslogCertificateAuthority,
+    all_active_and_idle,
+    all_units_active,
     configure_single_node,
     provision_rsyslog_certificates,
 )
 
+if TYPE_CHECKING:
+    from opcli.pytest_plugin import CharmPathList
+
 logger = logging.getLogger(__name__)
 
+JUJU_WAIT_TIMEOUT = 10 * 60
+DEPLOY_TIMEOUT = 30 * 60
+MACHINE_CONTROLLER = "concierge-lxd"
 MACHINE_MODEL_CONFIG = {
     "logging-config": "<root>=INFO;unit=DEBUG",
     "update-status-hook-interval": "5m",
 }
+WAZUH_SERVER_APP = "wazuh-server"
+TRAEFIK_APP = "traefik-k8s"
+MANUAL_TLS_APP = "manual-tls-certificates"
 WAZUH_DASHBOARD_CHANNEL = "4.14/edge"
 # renovate: depName="wazuh-dashboard"
 WAZUH_DASHBOARD_REVISION = 28
@@ -38,102 +43,82 @@ WAZUH_INDEXER_CHANNEL = "4.14/edge"
 WAZUH_INDEXER_REVISION = 18
 
 
-@pytest_asyncio.fixture(scope="module", name="model")
-async def model_fixture(ops_test: OpsTest) -> Model:
-    """The current test model."""
-    assert ops_test.model
-    return ops_test.model
+def is_deployed(juju: jubilant.Juju, app: str) -> bool:
+    """Check whether an application is already deployed in the model.
+
+    Args:
+        juju: the Jubilant instance.
+        app: the application name.
+
+    Returns:
+        True if the application is present, for instance when reusing a kept model.
+    """
+    if app in juju.status().apps:
+        logger.warning("Using existing application: %s", app)
+        return True
+    return False
 
 
-@pytest_asyncio.fixture(scope="module", name="machine_controller")
-async def machine_controller_fixture() -> typing.AsyncGenerator[Controller, None]:
-    """The lxd controller."""
-    controller = Controller()
-    await controller.connect_controller("concierge-lxd")
-    yield controller
-    await controller.disconnect()
-    await asyncio.sleep(1)
-    current_task = asyncio.current_task()
-    logger.debug("Cleaning up remaining asyncio tasks")
-    for task in asyncio.all_tasks():
-        if not task.done() and not task.cancelled() and task is not current_task:
-            task.cancel()
-            await asyncio.gather(task, return_exceptions=True)
+@pytest.fixture(scope="module", autouse=True)
+def _set_juju_timeout(juju: jubilant.Juju) -> None:
+    """Set a longer wait timeout on the default model."""
+    juju.wait_timeout = JUJU_WAIT_TIMEOUT
 
 
-@pytest_asyncio.fixture(scope="module", name="machine_model")
-async def machine_model_fixture(
-    machine_controller: Controller,
-    pytestconfig: pytest.Config,
-) -> typing.AsyncGenerator[Model, None]:
-    """The machine model for OpenSearch charm."""
-    if model_name := pytestconfig.getoption("--model"):
-        machine_model_name = f"{model_name}-machine"
-    else:
-        machine_model_name = f"machine-{secrets.token_hex(2)}"
-    models = await machine_controller.list_models()
-    if machine_model_name in models:
-        logger.info("Using existing model %s", machine_model_name)
-        model = await machine_controller.get_model(machine_model_name)
-    else:
-        model = await machine_controller.add_model(machine_model_name)
-    await model.connect(f"concierge-lxd:admin/{model.name}")
-    await model.set_config(MACHINE_MODEL_CONFIG)
-    yield model
-    await model.disconnect()
+@pytest.fixture(scope="module", name="machine_juju")
+def machine_juju_fixture(juju_factory: pytest_jubilant.JujuFactory) -> jubilant.Juju:
+    """The machine (LXD) model hosting the OpenSearch charms."""
+    machine_juju = juju_factory.get_juju("machine", controller=MACHINE_CONTROLLER)
+    machine_juju.wait_timeout = JUJU_WAIT_TIMEOUT
+    machine_juju.model_config(MACHINE_MODEL_CONFIG)
+    return machine_juju
 
 
-@pytest_asyncio.fixture(scope="module", name="traefik")
-async def traefik_fixture(
-    model: Model, pytestconfig: pytest.Config
-) -> typing.AsyncGenerator[Application, None]:
+@pytest.fixture(scope="module", name="traefik")
+def traefik_fixture(juju: jubilant.Juju) -> str:
     """Deploy the traefik charm."""
-    app_name = "traefik-k8s"
-    application: Application
-    if pytestconfig.getoption("--no-deploy") and app_name in model.applications:
-        logger.warning("Using existing application: %s", app_name)
-        application = model.applications[app_name]
-    else:
-        application = await model.deploy(
-            app_name,
-            application_name=app_name,
+    if not is_deployed(juju, TRAEFIK_APP):
+        juju.deploy(
+            TRAEFIK_APP,
+            app=TRAEFIK_APP,
             channel="latest/edge",
             revision=233,
+            base="ubuntu@20.04",
             trust=True,
             config={"external_hostname": "wazuh-server.local"},
         )
-    await model.wait_for_idle(
-        apps=[app_name],
-        status="active",
-        raise_on_error=True,
-        timeout=600,
+    juju.wait(
+        lambda status: jubilant.all_active(status, TRAEFIK_APP),
+        error=lambda status: jubilant.any_error(status, TRAEFIK_APP),
+        timeout=JUJU_WAIT_TIMEOUT,
     )
-    yield application
-    if not pytestconfig.getoption("--keep-models") and app_name in model.applications:
-        await model.applications[app_name].destroy(force=True, no_wait=True)
+    return TRAEFIK_APP
 
 
-@pytest_asyncio.fixture(scope="module", name="machine_self_signed_certificates")
-async def machine_self_signed_certificates_fixture(
-    machine_model: Model,
-    pytestconfig: pytest.Config,
-) -> typing.AsyncGenerator[Application, None]:
+@pytest.fixture(scope="module", name="manual_tls_certificates")
+def manual_tls_certificates_fixture(juju: jubilant.Juju) -> str:
+    """Deploy manual-tls-certificates: the test supplies the cert chain via juju actions."""
+    if not is_deployed(juju, MANUAL_TLS_APP):
+        juju.deploy(MANUAL_TLS_APP, app=MANUAL_TLS_APP, channel="1/stable")
+        juju.wait(
+            lambda status: jubilant.all_active(status, MANUAL_TLS_APP),
+            error=lambda status: jubilant.any_error(status, MANUAL_TLS_APP),
+        )
+    return MANUAL_TLS_APP
+
+
+@pytest.fixture(scope="module", name="machine_self_signed_certificates")
+def machine_self_signed_certificates_fixture(machine_juju: jubilant.Juju) -> str:
     """Deploy the self-signed certificates charm."""
     app_name = "self-signed-certificates"
-    application: Application
-    if pytestconfig.getoption("--no-deploy") and app_name in machine_model.applications:
-        logger.warning("Using existing application: %s", app_name)
-        application = machine_model.applications[app_name]
-    else:
-        application = await machine_model.deploy(
+    if not is_deployed(machine_juju, app_name):
+        machine_juju.deploy(
             app_name,
-            application_name=app_name,
+            app=app_name,
             channel="1/stable",
             config={"ca-common-name": "machine test CA"},
         )
-    yield application
-    if not pytestconfig.getoption("--keep-models") and app_name in machine_model.applications:
-        await machine_model.applications[app_name].destroy(force=True, no_wait=True)
+    return app_name
 
 
 @pytest.fixture(scope="module", name="rsyslog_ca")
@@ -142,123 +127,87 @@ def rsyslog_ca_fixture() -> RsyslogCertificateAuthority:
     return RsyslogCertificateAuthority()
 
 
-@pytest_asyncio.fixture(scope="module", name="manual_tls_certificates")
-async def manual_tls_certificates_fixture(
-    model: Model,
+@pytest.fixture(scope="module", name="opensearch_provider")
+def opensearch_provider_fixture(
+    machine_juju: jubilant.Juju,
     pytestconfig: pytest.Config,
-) -> typing.AsyncGenerator[Application, None]:
-    """Deploy manual-tls-certificates: the test supplies the cert chain via juju actions."""
-    app_name = "manual-tls-certificates"
-    application: Application
-    if pytestconfig.getoption("--no-deploy") and app_name in model.applications:
-        logger.warning("Using existing application: %s", app_name)
-        application = model.applications[app_name]
-    else:
-        application = await model.deploy(
-            app_name,
-            application_name=app_name,
-            channel="1/stable",
-        )
-        await model.wait_for_idle(apps=[app_name], status="active", timeout=600)
-    yield application
-    if not pytestconfig.getoption("--keep-models") and app_name in model.applications:
-        await model.applications[app_name].destroy(force=True, no_wait=True)
-
-
-@pytest_asyncio.fixture(scope="module", name="opensearch_provider")
-async def opensearch_provider_fixture(
-    machine_model: Model,
-    pytestconfig: pytest.Config,
-    machine_self_signed_certificates: Application,
-) -> typing.AsyncGenerator[Application, None]:
+    machine_self_signed_certificates: str,
+) -> str:
     """Deploy the opensearch charm."""
     app_name = "wazuh-indexer"
-    machine_controller_name = (await machine_model.get_controller()).controller_name
-    application: Application
-    if pytestconfig.getoption("--no-deploy") and app_name in machine_model.applications:
-        logger.warning("Using existing application: %s", app_name)
-        application = machine_model.applications[app_name]
-    else:
-        num_units = 3
-        if pytestconfig.getoption("--single-node-indexer"):
-            num_units = 1
-        application = await machine_model.deploy(
-            app_name,
-            application_name=app_name,
-            channel=WAZUH_INDEXER_CHANNEL,
-            revision=WAZUH_INDEXER_REVISION,
-            num_units=num_units,
-            config={"profile": "testing"},
-        )
-        await machine_model.integrate(machine_self_signed_certificates.name, application.name)
-        await machine_model.wait_for_idle(
-            apps=[application.name],
-            status="active",
-            raise_on_error=True,
-            timeout=1800,
-        )
-        if num_units == 1:
-            await configure_single_node(f"{machine_controller_name}:admin/{machine_model.name}")
-        await machine_model.create_offer(f"{application.name}:opensearch-client", application.name)
-    yield application
-    if not pytestconfig.getoption("--keep-models") and app_name in machine_model.applications:
-        await machine_model.applications[app_name].destroy(force=True, no_wait=True)
+    if is_deployed(machine_juju, app_name):
+        return app_name
+    num_units = 1 if pytestconfig.getoption("--single-node-indexer") else 3
+    machine_juju.deploy(
+        app_name,
+        app=app_name,
+        channel=WAZUH_INDEXER_CHANNEL,
+        revision=WAZUH_INDEXER_REVISION,
+        base="ubuntu@22.04",
+        num_units=num_units,
+        config={"profile": "testing"},
+    )
+    machine_juju.integrate(machine_self_signed_certificates, app_name)
+    machine_juju.wait(
+        lambda status: all_units_active(status, app_name),
+        error=lambda status: jubilant.any_error(status, app_name),
+        timeout=DEPLOY_TIMEOUT,
+    )
+    if num_units == 1:
+        assert machine_juju.model
+        configure_single_node(machine_juju.model)
+    machine_juju.offer(app_name, endpoint="opensearch-client", name=app_name)
+    return app_name
 
 
-@pytest_asyncio.fixture(scope="module", name="wazuh_dashboard")
-async def wazuh_dashboard_fixture(
-    machine_model: Model,
-    pytestconfig: pytest.Config,
-    opensearch_provider: Application,
-    machine_self_signed_certificates: Application,
-) -> typing.AsyncGenerator[Application, None]:
-    """Deploy the opensearch charm."""
+@pytest.fixture(scope="module", name="wazuh_dashboard")
+def wazuh_dashboard_fixture(
+    machine_juju: jubilant.Juju,
+    opensearch_provider: str,
+    machine_self_signed_certificates: str,
+) -> str:
+    """Deploy the wazuh dashboard charm."""
     app_name = "wazuh-dashboard"
-    application: Application
-    if pytestconfig.getoption("--no-deploy") and app_name in machine_model.applications:
-        logger.warning("Using existing application: %s", app_name)
-        application = machine_model.applications[app_name]
-    else:
-        num_units = 1
-        application = await machine_model.deploy(
-            app_name,
-            application_name=app_name,
-            channel=WAZUH_DASHBOARD_CHANNEL,
-            revision=WAZUH_DASHBOARD_REVISION,
-            num_units=num_units,
-        )
-        await machine_model.integrate(machine_self_signed_certificates.name, application.name)
-        await machine_model.integrate(opensearch_provider.name, application.name)
-    yield application
-    if not pytestconfig.getoption("--keep-models") and app_name in machine_model.applications:
-        await machine_model.applications[app_name].destroy(
-            destroy_storage=True, force=True, no_wait=False
-        )
+    if is_deployed(machine_juju, app_name):
+        return app_name
+    machine_juju.deploy(
+        app_name,
+        app=app_name,
+        channel=WAZUH_DASHBOARD_CHANNEL,
+        revision=WAZUH_DASHBOARD_REVISION,
+        base="ubuntu@22.04",
+        num_units=1,
+    )
+    machine_juju.integrate(machine_self_signed_certificates, app_name)
+    machine_juju.integrate(opensearch_provider, app_name)
+    return app_name
+
+
+@pytest.fixture(scope="session", name="charm")
+def charm_fixture(charm_paths: "dict[str, CharmPathList]") -> str:
+    """The packed wazuh-server charm."""
+    return str(charm_paths[WAZUH_SERVER_APP].path)
 
 
 # pylint: disable=too-many-arguments, too-many-positional-arguments
-@pytest_asyncio.fixture(scope="module", name="application")
-async def application_fixture(
-    charm_path: str,
+@pytest.fixture(scope="module", name="application")
+def application_fixture(
+    juju: jubilant.Juju,
+    machine_juju: jubilant.Juju,
+    charm: str,
     resource_images: dict[str, str],
-    machine_model: Model,
-    model: Model,
-    manual_tls_certificates: Application,
+    manual_tls_certificates: str,
     rsyslog_ca: RsyslogCertificateAuthority,
-    opensearch_provider: Application,
-    pytestconfig: pytest.Config,
-    traefik: Application,
-) -> typing.AsyncGenerator[Application, None]:
+    opensearch_provider: str,
+    traefik: str,
+) -> str:
     """Deploy the charm."""
-    # Deploy the charm and wait for active/idle status
-    wazuh_server_app = "wazuh-server"
-    if pytestconfig.getoption("--no-deploy") and wazuh_server_app in model.applications:
-        logger.warning("Using existing application: %s", wazuh_server_app)
-        yield model.applications[wazuh_server_app]
-        return
+    if is_deployed(juju, WAZUH_SERVER_APP):
+        return WAZUH_SERVER_APP
 
-    await model.deploy(
-        charm_path,
+    juju.deploy(
+        Path(charm),
+        app=WAZUH_SERVER_APP,
         config={
             "logs-ca-cert": (Path(__file__).parent / "certs/ca.crt").read_text(),
             "enable-vulnerability-detection": False,
@@ -266,74 +215,55 @@ async def application_fixture(
         resources=resource_images,
         trust=True,
     )
-    application = model.applications[wazuh_server_app]
-    await model.integrate(
-        f"concierge-lxd:admin/{opensearch_provider.model.name}.{opensearch_provider.name}",
-        application.name,
+    machine_model = (machine_juju.model or "").split(":")[-1]
+    juju.integrate(
+        WAZUH_SERVER_APP,
+        f"{MACHINE_CONTROLLER}:admin/{machine_model}.{opensearch_provider}",
     )
-    await model.integrate(manual_tls_certificates.name, application.name)
-    await model.integrate(traefik.name, application.name)
+    juju.integrate(manual_tls_certificates, WAZUH_SERVER_APP)
+    juju.integrate(traefik, WAZUH_SERVER_APP)
     # manual-tls-certificates does not auto-issue: sign the rsyslog CSR and provide a 3-element
     # chain before waiting for active, otherwise the charm blocks waiting for its certificate.
-    controller_name = (await model.get_controller()).controller_name
-    await provision_rsyslog_certificates(f"{controller_name}:{model.name}", rsyslog_ca)
-    await model.wait_for_idle(
-        apps=[traefik.name, application.name],
-        status="active",
-        raise_on_error=True,
-        timeout=1800,
+    provision_rsyslog_certificates(juju, rsyslog_ca)
+    juju.wait(
+        lambda status: all_active_and_idle(status, traefik, WAZUH_SERVER_APP),
+        error=lambda status: jubilant.any_error(status, traefik, WAZUH_SERVER_APP),
+        delay=5,
+        timeout=DEPLOY_TIMEOUT,
     )
-    await machine_model.wait_for_idle(
-        apps=[opensearch_provider.name],
-        status="active",
-        raise_on_error=True,
-        timeout=1800,
+    machine_juju.wait(
+        lambda status: all_units_active(status, opensearch_provider),
+        error=lambda status: jubilant.any_error(status, opensearch_provider),
+        timeout=DEPLOY_TIMEOUT,
     )
-    yield application
-    if not pytestconfig.getoption("--keep-models"):
-        # cleanup secrets (library does not give us convenient methods for this)
-        for unit in application.units:
-            await unit.run(
-                "while IFS= read -r secret; do secret-remove $secret; done < <(secret-ids)",
-                timeout=30,
-            )
-        await application.destroy(destroy_storage=True, force=True, no_wait=False)
+    return WAZUH_SERVER_APP
 
 
-@pytest_asyncio.fixture(scope="module", name="any_opencti")
-async def opencti_any_charm_fixture(
-    model: Model,
-    pytestconfig: pytest.Config,
-    application: Application,
-) -> typing.AsyncGenerator[Application, None]:
+@pytest.fixture(scope="module", name="any_opencti")
+def opencti_any_charm_fixture(juju: jubilant.Juju, application: str) -> str:
     """Deploy OpenCTI any-charm and integrate with Wazuh Server."""
     app_name = "any-opencti"
-    any_charm_script = Path("tests/integration/any_charm.py").read_text(encoding="utf-8")
-    any_charm_src_overwrite = {"any_charm.py": any_charm_script}
-    any_app: Application
-    if pytestconfig.getoption("--no-deploy") and app_name in model.applications:
-        logger.warning("Using existing application: %s", app_name)
-        any_app = model.applications[app_name]
-    else:
-        any_app = await model.deploy(
+    if not is_deployed(juju, app_name):
+        any_charm_script = Path("tests/integration/any_charm.py").read_text(encoding="utf-8")
+        juju.deploy(
             "any-charm",
-            application_name=app_name,
+            app=app_name,
             channel="beta",
             config={
-                "src-overwrite": json.dumps(any_charm_src_overwrite),
+                "src-overwrite": json.dumps({"any_charm.py": any_charm_script}),
                 "python-packages": "PyJWT",
             },
         )
-        await model.wait_for_idle(apps=[app_name], timeout=600)
+        juju.wait(
+            lambda status: jubilant.all_agents_idle(status, app_name),
+            error=lambda status: jubilant.any_error(status, app_name),
+            timeout=JUJU_WAIT_TIMEOUT,
+        )
 
-    endpoints: list[Endpoint] = list(
-        itertools.chain.from_iterable(rel.endpoints for rel in application.relations)
-    )
-    interfaces = {e.interface for e in endpoints}
+    relations = juju.status().apps[application].relations
+    interfaces = {rel.interface for rels in relations.values() for rel in rels}
     if "opencti_connector" not in interfaces:
-        await model.integrate(any_app.name, f"{application.name}:opencti-connector")
+        juju.integrate(app_name, f"{application}:opencti-connector")
 
-    await model.wait_for_idle(status="active", timeout=600)
-    yield any_app
-    if not pytestconfig.getoption("--keep-models") and app_name in model.applications:
-        await model.applications[app_name].destroy(force=True, no_wait=True)
+    juju.wait(jubilant.all_active, error=jubilant.any_error, timeout=JUJU_WAIT_TIMEOUT)
+    return app_name

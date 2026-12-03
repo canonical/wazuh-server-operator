@@ -14,7 +14,7 @@ backends:
         memory: 16
         disk: 50
 environment:
-  CONCIERGE: '$(HOST: echo "${CONCIERGE:-concierge.yaml}")'
+  CONCIERGE: '$(HOST: echo "${CONCIERGE:-concierge-juju4.yaml}")'
   OPCLI_GIT_REF: '$(HOST: echo "${OPCLI_GIT_REF:-main}")'
 exclude:
 - .git
@@ -22,16 +22,33 @@ exclude:
 - .venv
 - .*_cache
 integration-suites:
-  tests/integration/:
-    summary: integration tests
+  tests/integration-juju4/:
+    summary: integration tests (Juju 4)
     working-dir: ./
+    discover-path: tests/integration/
     backends:
     - integration-test
     prepare: |
       sudo -iu ubuntu bash "$SPREAD_PATH/tests/integration/pre_run_script.sh"
     pytest-arguments-template: |
-      --controller=concierge-microk8s
-      --model=testing
-      --kube-config=~/.kube/config
-      --keep-models
+      --exitfirst
+      --juju-controller=concierge-k8s
+      --juju-model=testing
+      --no-juju-teardown
+      --single-node-indexer
+  tests/integration-juju3/:
+    summary: integration tests (Juju 3)
+    working-dir: ./
+    discover-path: tests/integration/
+    backends:
+    - integration-test
+    environment:
+      CONCIERGE: concierge-juju3.yaml
+    prepare: |
+      sudo -iu ubuntu bash "$SPREAD_PATH/tests/integration/pre_run_script.sh"
+    pytest-arguments-template: |
+      --exitfirst
+      --juju-controller=concierge-k8s
+      --juju-model=testing
+      --no-juju-teardown
       --single-node-indexer

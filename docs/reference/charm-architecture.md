@@ -81,6 +81,37 @@ The Wazuh server charm mounts [filesystem type storage](https://canonical.com/ju
 - `/var/ossec/logs` stores logs produced by Wazuh.
 - `/var/lib/filebeat` stores Filebeat checkpoints and other runtime state so log processing can resume after a pod replacement.
 
+Filebeat 7.10 identifies a file by its inode and the device number of the volume holding it. A
+volume can be attached to a replacement pod with a different device number, for example when
+backed by loop devices, which would make Filebeat consider `alerts.json` a new file and replay
+all alerts. Filebeat is started through the `/usr/local/bin/filebeat-start` wrapper shipped in the
+rock. Before starting Filebeat, it rewrites the device number stored in the Filebeat registry to
+the current device number of `/var/ossec/logs`.
+
+### Storage considerations
+
+The device number of a volume isn't guaranteed to be stable across pod replacements. It depends
+on the storage backend and on how the volume is attached to the node. The following behaviours are
+known or expected:
+
+- Loop-backed local storage, such as the `csi-rawfile-default` storage class of Canonical K8s:
+  the volume is attached to a new loop device after the pod is deleted, so the device number
+  changes. The charm handles this case.
+- Network block devices and cloud disks, such as Ceph RBD or cloud provider volumes: the device
+  number can change when the volume is re-attached, possibly on a different node. The charm
+  handles this case in the same way.
+- Host path storage, such as the `microk8s-hostpath` storage class of MicroK8s: the device number is the one of the host file
+  system and is stable.
+
+The charm only compensates for a change of the device number. Filebeat still replays alerts if the
+inode of `alerts.json` changes, for example after restoring the logs volume from a backup or
+replacing it with a new volume while keeping the Filebeat volume. If you do that, expect already
+indexed alerts to be indexed again.
+
+A complete fix would need a Filebeat input with path or content based file identity. Wazuh
+pins Filebeat to 7.10.2, whose `log` input only supports inode and device identification, so the
+charm works around the limitation by rewriting the registry.
+
 ## Charm code overview
 
 The `src/charm.py` is the default entry point for a charm and has the

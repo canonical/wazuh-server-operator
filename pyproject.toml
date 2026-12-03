@@ -35,14 +35,16 @@ fmt = [
 ]
 lint = [
   "codespell",
+  "jubilant==1.15.0",
   "mypy",
   "pep8-naming",
   "pyjwt",
   "pytest",
-  "pytest-asyncio",
-  "pytest-operator",
+  "pytest-jubilant>=2,<3",
   "ruff",
   "sh",
+  "shellcheck-py",
+  "shfmt-py",
   "types-pyyaml",
   "types-requests",
 ]
@@ -61,12 +63,11 @@ static = [
 integration = [
   "allure-pytest>=2.8.18",
   "allure-pytest-collection-report @ git+https://github.com/canonical/data-platform-workflows@v24.0.0#subdirectory=python/pytest_plugins/allure_pytest_collection_report",
-  "juju",
+  "jubilant==1.15.0",
   "opcli ; python_version >= '3.12'",
   "pyjwt",
   "pytest",
-  "pytest-asyncio",
-  "pytest-operator",
+  "pytest-jubilant>=2,<3",
   "sh",
   "tenacity",
 ]

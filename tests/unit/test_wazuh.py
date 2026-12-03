@@ -5,7 +5,9 @@
 
 """Wazuh unit tests."""
 
+import os
 import secrets
+import subprocess  # nosec
 import unittest
 import unittest.mock
 from pathlib import Path
@@ -747,6 +749,137 @@ def test_get_version() -> None:
     container = harness.charm.unit.get_container("wazuh-server")
     version = wazuh.get_version(container)
     assert version == "v4.14.11"
+
+
+FILEBEAT_START_SCRIPT = Path(__file__).parents[2] / "rock" / "filebeat-start.sh"
+
+
+def _run_filebeat_start(
+    tmp_path: Path, registry: Path, logs_dir: Path
+) -> subprocess.CompletedProcess[str]:
+    """Run the Filebeat wrapper with a fake Filebeat binary that prints its arguments.
+
+    Args:
+        tmp_path: temporary directory.
+        registry: Filebeat registry directory.
+        logs_dir: directory whose device number is used.
+
+    Returns:
+        The completed process.
+    """
+    fake_filebeat = tmp_path / "filebeat"
+    fake_filebeat.write_text('#!/bin/sh\necho "started $*"\n', encoding="utf-8")
+    fake_filebeat.chmod(0o755)
+    env = {
+        **os.environ,
+        "FILEBEAT_BIN": str(fake_filebeat),
+        "FILEBEAT_LOGS_DIR": str(logs_dir),
+        "FILEBEAT_REGISTRY_DIR": str(registry),
+        "FILEBEAT_START_DELAY": "0",
+    }
+    return subprocess.run(  # nosec
+        ["sh", str(FILEBEAT_START_SCRIPT), "--path.home", "/home"],
+        check=True,
+        capture_output=True,
+        text=True,
+        env=env,
+    )
+
+
+def test_filebeat_start_rewrites_device_number(tmp_path: Path) -> None:
+    """
+    arrange: a Filebeat registry referencing a stale device number.
+    act: run the Filebeat wrapper.
+    assert: the device number is updated everywhere, the meta file is untouched and Filebeat
+        is started with the given arguments.
+    """
+    registry = tmp_path / "registry"
+    registry.mkdir()
+    entry = (
+        '{"k":"filebeat::logs::native::22-1826","v":{"id":"native::22-1826",'
+        '"FileStateOS":{"inode":22,"device":1826},"offset":5}}'
+    )
+    (registry / "log.json").write_text(f'{{"op":"set","id":1}}\n{entry}\n', encoding="utf-8")
+    (registry / "1.json").write_text(f"[{entry}]", encoding="utf-8")
+    (registry / "meta.json").write_text('{"version":"1"}', encoding="utf-8")
+
+    result = _run_filebeat_start(tmp_path, registry, tmp_path)
+
+    device = tmp_path.stat().st_dev
+    for name in ("log.json", "1.json"):
+        content = (registry / name).read_text(encoding="utf-8")
+        assert f"native::22-{device}" in content
+        assert f'"device":{device}' in content
+        assert "1826" not in content
+    assert (registry / "meta.json").read_text(encoding="utf-8") == '{"version":"1"}'
+    assert "started --path.home /home" in result.stdout
+
+
+def test_filebeat_start_without_registry(tmp_path: Path) -> None:
+    """
+    arrange: no Filebeat registry and a missing logs directory.
+    act: run the Filebeat wrapper.
+    assert: Filebeat is still started.
+    """
+    result = _run_filebeat_start(tmp_path, tmp_path / "missing", tmp_path / "missing-logs")
+
+    assert "started --path.home /home" in result.stdout
+
+
+def test_filebeat_start_keeps_up_to_date_registry(tmp_path: Path) -> None:
+    """
+    arrange: a Filebeat registry already referencing the current device number.
+    act: run the Filebeat wrapper.
+    assert: the registry is not rewritten and Filebeat is started.
+    """
+    registry = tmp_path / "registry"
+    registry.mkdir()
+    device = tmp_path.stat().st_dev
+    content = (
+        f'{{"k":"filebeat::logs::native::22-{device}","v":{{"id":"native::22-{device}",'
+        f'"FileStateOS":{{"inode":22,"device":{device}}},"offset":5}}}}\n'
+    )
+    log_file = registry / "log.json"
+    log_file.write_text(content, encoding="utf-8")
+    os.utime(log_file, ns=(0, 0))
+
+    result = _run_filebeat_start(tmp_path, registry, tmp_path)
+
+    assert log_file.read_text(encoding="utf-8") == content
+    assert log_file.stat().st_mtime_ns == 0
+    assert "updated device number" not in result.stderr
+    assert "started --path.home /home" in result.stdout
+
+
+def test_filebeat_start_defaults_match_filebeat_command() -> None:
+    """
+    arrange: read the Filebeat wrapper and the Filebeat command used by the charm.
+    act: extract the default binary and registry paths of the wrapper.
+    assert: they match the binary and data path of the Filebeat command.
+    """
+    script = FILEBEAT_START_SCRIPT.read_text(encoding="utf-8")
+    data_path = wazuh.FILEBEAT_CMD[wazuh.FILEBEAT_CMD.index("--path.data") + 1]
+
+    assert f'FILEBEAT_BIN="${{FILEBEAT_BIN:-{wazuh.FILEBEAT_CMD[0]}}}"' in script
+    assert (
+        f'FILEBEAT_REGISTRY_DIR="${{FILEBEAT_REGISTRY_DIR:-{data_path}/registry/filebeat}}"'
+        in script
+    )
+
+
+def test_filebeat_start_is_installed_by_the_rock() -> None:
+    """
+    arrange: load the rockcraft definition.
+    act: look up where the Filebeat wrapper is installed.
+    assert: it is installed at the path used by the charm.
+    """
+    rockcraft = yaml.safe_load(
+        (FILEBEAT_START_SCRIPT.parent / "rockcraft.yaml").read_text(encoding="utf-8")
+    )
+    part = rockcraft["parts"]["filebeat-wrapper"]
+
+    assert "/" + part["organize"]["filebeat-start.sh"] == wazuh.FILEBEAT_START_CMD
+    assert "/" + part["stage"][0] == wazuh.FILEBEAT_START_CMD
 
 
 def test_initialize_ingest_files_runs_maintenance_as_rsyslog_user() -> None:

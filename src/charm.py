@@ -521,7 +521,7 @@ class WazuhServerCharm(CharmBaseWithState):
                 FILEBEAT_SERVICE_NAME: {
                     "override": "replace",
                     "summary": "filebeat",
-                    "command": f"sh -c 'sleep 1; {' '.join(wazuh.FILEBEAT_CMD)}'",
+                    "command": " ".join([wazuh.FILEBEAT_START_CMD, *wazuh.FILEBEAT_CMD[1:]]),
                     "startup": "enabled",
                 },
                 RSYSLOG_SERVICE_NAME: {

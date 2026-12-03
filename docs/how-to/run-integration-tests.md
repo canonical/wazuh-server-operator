@@ -229,7 +229,7 @@ _minimum 32 GB of RAM suggested_
 tox run -e integration -- \
     --charm-file=wazuh-server_ubuntu-22.04-amd64.charm \
     --wazuh-server-image $IMAGE_URL \
-    --controller k8s --model test-wazuh
+    --juju-controller k8s --juju-model test-wazuh
 ```
 
 ##### With a single `wazuh-indexer` node
@@ -239,7 +239,7 @@ tox run -e integration -- \
     --charm-file=wazuh-server_ubuntu-22.04-amd64.charm \
     --wazuh-server-image $IMAGE_URL \
     --single-node-indexer \
-    --controller k8s --model test-wazuh
+    --juju-controller k8s --juju-model test-wazuh
 ```
 
 ##### Reuse environments
@@ -251,8 +251,8 @@ integration environments. To do so, you can initially run:
 tox run -e integration -- \
     --charm-file=wazuh-server_ubuntu-22.04-amd64.charm \
     --wazuh-server-image $IMAGE_URL \
-    --single-node-indexer --keep-models \
-    --controller k8s --model test-wazuh
+    --single-node-indexer --no-juju-teardown \
+    --juju-controller k8s --juju-model test-wazuh
 ```
 
 For subsequent runs:
@@ -261,9 +261,9 @@ For subsequent runs:
 tox run -e integration -- \
     --charm-file=wazuh-server_ubuntu-22.04-amd64.charm \
     --wazuh-server-image $IMAGE_URL \
-    --single-node-indexer --keep-models \
-    --controller k8s --model test-wazuh \
-    --no-deploy
+    --single-node-indexer --no-juju-teardown \
+    --juju-controller k8s --juju-model test-wazuh \
+    --no-juju-setup
 ```
 
 ## Troubleshooting

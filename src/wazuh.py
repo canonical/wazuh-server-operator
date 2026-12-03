@@ -77,6 +77,10 @@ FILEBEAT_CMD = [
     "/var/log/filebeat",
 ]
 FILEBEAT_HOME_DIR = "/usr/share/filebeat"
+# Wrapper shipped in the rock. It rewrites the device number stored in the Filebeat registry
+# to the current one, as it can change when the volume is attached to a replacement pod,
+# and then execs Filebeat with the given arguments.
+FILEBEAT_START_CMD = "/usr/local/bin/filebeat-start"
 FILEBEAT_APPLIED_COMMIT_PATH = REPOSITORY_PATH + "/.filebeat_applied_commit"
 REPO_FILEBEAT_CONFIG_DIR = REPOSITORY_PATH + FILEBEAT_CONFIG_DIR
 REPO_FILEBEAT_CONFIG_FILE = REPOSITORY_PATH + FILEBEAT_CONFIG_FILE

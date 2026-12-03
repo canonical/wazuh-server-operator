@@ -6,8 +6,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 Each revision is versioned by the date of the revision.
 
+## 2026-12-02
+
+- Fix Filebeat replaying already indexed alerts after a pod replacement when the logs volume
+  is re-attached with a different device number, as happens with the Canonical K8s local
+  storage. The fix is applied by a `filebeat-start` wrapper shipped in the rock, which is
+  linted with `shellcheck` and `shfmt`.
+
 ## 2026-12-01
 
+- Run the integration tests on Canonical K8s instead of MicroK8s.
+- Add a Juju 4.1/edge integration test suite alongside Juju 3.6.
+- Migrate the integration tests from pytest-operator and python-libjuju to Jubilant
+  and pytest-jubilant, which also supports Juju 4.
 - Prevent stale secret revisions from reverting renewed certificate signing requests
   and blocking the charm after a restart. The certificate signing request is now read
   from the latest secret revision before being reused.
