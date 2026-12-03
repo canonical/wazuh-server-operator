@@ -854,9 +854,11 @@ def initialize_ingest_files(container: ops.Container) -> None:
             [INGEST_MAINTENANCE_COMMAND],
             user=RSYSLOG_USER,
             group=WAZUH_GROUP,
+            # The syslog user has no home directory, which Pebble would otherwise use
+            working_dir="/",
             timeout=20,
         ).wait_output()
-    except (ops.pebble.ExecError, ops.pebble.ChangeError) as ex:
+    except (ops.pebble.ExecError, ops.pebble.APIError, ops.pebble.ChangeError) as ex:
         logger.warning("Failed to initialize the ingest files: %s", ex)
 
 

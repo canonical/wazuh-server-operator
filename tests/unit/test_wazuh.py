@@ -763,6 +763,7 @@ def test_initialize_ingest_files_runs_maintenance_as_rsyslog_user() -> None:
     assert container.exec.call_args.args[0] == [wazuh.INGEST_MAINTENANCE_COMMAND]
     assert container.exec.call_args.kwargs["user"] == wazuh.RSYSLOG_USER
     assert container.exec.call_args.kwargs["group"] == wazuh.WAZUH_GROUP
+    assert container.exec.call_args.kwargs["working_dir"] == "/"
 
 
 def test_initialize_ingest_files_tolerates_failure() -> None:
@@ -774,6 +775,20 @@ def test_initialize_ingest_files_tolerates_failure() -> None:
     container = unittest.mock.MagicMock()
     container.exec.return_value.wait_output.side_effect = ops.pebble.ExecError(
         [wazuh.INGEST_MAINTENANCE_COMMAND], 1, "", "boom"
+    )
+
+    wazuh.initialize_ingest_files(container)
+
+
+def test_initialize_ingest_files_tolerates_pebble_api_error() -> None:
+    """
+    arrange: a container where Pebble refuses to run the maintenance command.
+    act: initialize the ingest files.
+    assert: no exception is raised, so the reconciliation is not interrupted.
+    """
+    container = unittest.mock.MagicMock()
+    container.exec.side_effect = ops.pebble.APIError(
+        {}, 500, "Internal Server Error", 'cannot call exec: home directory "/home/syslog"'
     )
 
     wazuh.initialize_ingest_files(container)

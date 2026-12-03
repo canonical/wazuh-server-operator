@@ -548,6 +548,7 @@ class WazuhServerCharm(CharmBaseWithState):
                     "threshold": 1000,
                     "exec": {
                         "command": wazuh.INGEST_MAINTENANCE_COMMAND,
+                        "working-dir": "/",
                         "user": wazuh.RSYSLOG_USER,
                         "group": wazuh.WAZUH_GROUP,
                     },
