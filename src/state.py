@@ -85,7 +85,7 @@ class WazuhConfig(BaseModel):  # pylint: disable=too-few-public-methods
 
 
 def _fetch_filebeat_configuration(
-    model: ops.Model, indexer_relation_data: dict[str, str]
+    model: ops.Model, indexer_relation_data: typing.Mapping[str, str]
 ) -> tuple[str, str, list[str], str]:
     """Fetch the filebeat configuration from the relation data.
 
@@ -127,7 +127,7 @@ def _fetch_filebeat_configuration(
 
 def _fetch_opencti_details(
     model: ops.Model,
-    opencti_relation_data: dict[str, str],
+    opencti_relation_data: typing.Mapping[str, str],
 ) -> tuple[str, str] | tuple[None, None]:
     """Fetch the OpenCTI details from the relation data.
 
@@ -395,8 +395,8 @@ class State(BaseModel):  # pylint: disable=too-few-public-methods
         cls,
         charm: ops.CharmBase,
         rsyslog_csr: str,
-        indexer_relation_data: dict[str, str],
-        opencti_relation_data: dict[str, str],
+        indexer_relation_data: typing.Mapping[str, str],
+        opencti_relation_data: typing.Mapping[str, str],
         provider_certificates: list[certificates.ProviderCertificate],
     ) -> "State":
         """Initialize the state from charm.
@@ -472,6 +472,7 @@ class CharmBaseWithState(ops.CharmBase, ABC):
     """CharmBase than can build a CharmState.
 
     Attrs:
+        external_hostname: the external hostname.
         master_fqdn: the FQDN for unit 0.
         state: the charm state.
         units_fqdns: the charm units' FQDNs.
@@ -483,8 +484,13 @@ class CharmBaseWithState(ops.CharmBase, ABC):
 
     @property
     @abstractmethod
-    def state(self) -> State | None:
+    def state(self) -> State:
         """The charm state."""
+
+    @property
+    @abstractmethod
+    def external_hostname(self) -> str | None:
+        """The external hostname."""
 
     @property
     @abstractmethod
@@ -496,7 +502,7 @@ class CharmBaseWithState(ops.CharmBase, ABC):
 
     @property
     @abstractmethod
-    def master_fqdn(self) -> list[str]:
+    def master_fqdn(self) -> str:
         """Get the FQDN for the unit 0.
 
         Returns: the FQDN for the unit 0.

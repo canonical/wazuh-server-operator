@@ -449,7 +449,7 @@ class WazuhServerCharm(CharmBaseWithState):
             self.unit.status = ops.WaitingStatus("Waiting for pebble.")
             return
         try:
-            _ = self.state  # Ensure the state is valid
+            _state = self.state  # Ensure the state is valid
 
             wazuh.sync_config_repo(
                 container,

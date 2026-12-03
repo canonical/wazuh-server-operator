@@ -8,6 +8,8 @@ Each revision is versioned by the date of the revision.
 
 ## 2026-12-03
 
+- Fix `mypy` not resolving the charm's own modules, which silently turned cross-module calls
+  into `Any` and hid type errors from the lint check. Fix the type errors this uncovered.
 - Report a waiting status instead of failing the hook when the Juju API is temporarily
   unavailable while reading the indexer secret.
 
