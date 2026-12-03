@@ -119,6 +119,28 @@ def test_sync_ossec_conf_ingest_localfile_is_idempotent(monkeypatch: pytest.Monk
     assert len(tree.xpath(f"//localfile[location='{wazuh.INGEST_LOG_FILES}']")) == 1
 
 
+@pytest.mark.parametrize("enable_vulnerability_detection", [True, False])
+def test_sync_ossec_conf_is_stable_after_first_sync(
+    monkeypatch: pytest.MonkeyPatch, enable_vulnerability_detection: bool
+) -> None:
+    """
+    arrange: a Wazuh configuration without the ingest localfile block.
+    act: sync the Wazuh configuration twice.
+    assert: only the first sync changes the file, so Wazuh is not restarted needlessly.
+    """
+    harness = Harness(ops.CharmBase, meta=CHARM_METADATA)
+    harness.begin_with_initial_hooks()
+    container = harness.charm.unit.get_container("wazuh-server")
+    monkeypatch.setattr(container, "exec", unittest.mock.MagicMock())
+    ossec_content = Path("tests/unit/resources/ossec.conf").read_text(encoding="utf-8")
+    container.push(wazuh.OSSEC_CONF_PATH, ossec_content, make_dirs=True)
+    args = (container, ["10.0.0.2:9200"], "10.1.0.2", "wazuh-server/0", secrets.token_hex(32))
+    kwargs = {"enable_vulnerability_detection": enable_vulnerability_detection}
+
+    assert wazuh.sync_ossec_conf(*args, **kwargs)
+    assert not wazuh.sync_ossec_conf(*args, **kwargs)
+
+
 def test_sync_ossec_conf_preserves_custom_ingest_localfile(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

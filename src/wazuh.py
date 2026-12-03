@@ -268,6 +268,22 @@ def sync_ossec_conf(  # pylint: disable=too-many-locals, too-many-arguments  # n
         new_host.text = f"https://{ip_port}"
         hosts[0].append(new_host)
 
+    # Add the <localfile> block unless one already reads the ingest files (for example, when a
+    # custom-config-repository provides one), so that it can be customised. This must come
+    # before the cluster and vulnerability-detection blocks, which are removed and re-appended
+    # on every sync, to keep the element order (and so the file) stable.
+    if not ossec_config_tree.xpath(f"/root/ossec_config/localfile[location='{INGEST_LOG_FILES}']"):
+        # Resume from the last read position after a restart, unless over 2GB behind
+        ossec_config_tree.xpath("//ossec_config")[0].append(
+            etree.fromstring(
+                "<localfile>"
+                "<log_format>syslog</log_format>"
+                f"<location>{INGEST_LOG_FILES}</location>"
+                '<only-future-events max-size="2GB">no</only-future-events>'
+                "</localfile>"
+            )
+        )
+
     if cluster := ossec_config_tree.xpath("/root/ossec_config/cluster"):
         cluster[0].getparent().remove(cluster[0])
 
@@ -302,20 +318,6 @@ def sync_ossec_conf(  # pylint: disable=too-many-locals, too-many-arguments  # n
             "</vulnerability-detection>"
         )
         elements[0].append(new_conf)
-
-    # Add the <localfile> block unless one already reads the ingest files (for example, when a
-    # custom-config-repository provides one), so that it can be customised.
-    if not ossec_config_tree.xpath(f"/root/ossec_config/localfile[location='{INGEST_LOG_FILES}']"):
-        # Resume from the last read position after a restart, unless over 2GB behind
-        elements[0].append(
-            etree.fromstring(
-                "<localfile>"
-                "<log_format>syslog</log_format>"
-                f"<location>{INGEST_LOG_FILES}</location>"
-                '<only-future-events max-size="2GB">no</only-future-events>'
-                "</localfile>"
-            )
-        )
 
     new_conf_bytes: bytes = b"".join(
         [etree.tostring(element, pretty_print=True, encoding="utf-8") for element in elements]
