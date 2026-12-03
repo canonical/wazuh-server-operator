@@ -480,7 +480,7 @@ class WazuhServerCharm(CharmBaseWithState):
             self.unit.status = ops.WaitingStatus("Charm state is not yet ready")
         except InvalidStateError as exc:
             logger.error("Invalid charm configuration, %s", exc)
-            raise InvalidStateError(str(exc)) from exc
+            raise
         except ops.pebble.APIError as exc:
             logger.warning("Pebble/API not available during reconcile: %s", exc)
             self.unit.status = ops.WaitingStatus("Waiting for pebble.")
