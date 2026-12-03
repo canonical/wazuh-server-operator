@@ -18,7 +18,19 @@ RELATION_NAME = "certificates"
 SECRET_LABEL = "certificates-secret"  # nosec
 
 
-def _subject_alternative_names(subject: str) -> dict[str, typing.Any]:
+class _SubjectAlternativeNames(typing.TypedDict, total=False):
+    """The subjectAltName arguments of `generate_csr`.
+
+    Attributes:
+        sans_dns: the DNS subject alternative names.
+        sans_ip: the IP subject alternative names.
+    """
+
+    sans_dns: list[str]
+    sans_ip: list[str]
+
+
+def _subject_alternative_names(subject: str) -> _SubjectAlternativeNames:
     """Build the subjectAltName CSR arguments matching a certificate's subject.
 
     Args:
