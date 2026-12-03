@@ -152,11 +152,22 @@ check_untyped_defs = true
 disallow_untyped_defs = true
 explicit_package_bases = true
 ignore_missing_imports = true
+mypy_path = "src:lib"
 namespace_packages = true
 
 [[tool.mypy.overrides]]
 disallow_untyped_defs = false
 module = "tests.*"
+
+[[tool.mypy.overrides]]
+ignore_errors = true
+module = [
+  "charms.data_platform_libs.*",
+  "charms.grafana_k8s.*",
+  "charms.loki_k8s.*",
+  "charms.prometheus_k8s.*",
+  "charms.tls_certificates_interface.*",
+]
 
 [tool.bandit]
 exclude_dirs = [ "/venv/" ]

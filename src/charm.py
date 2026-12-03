@@ -31,6 +31,7 @@ from state import (
     InvalidStateError,
     RecoverableStateError,
     State,
+    TransientStateError,
 )
 
 logger = logging.getLogger(__name__)
@@ -448,7 +449,7 @@ class WazuhServerCharm(CharmBaseWithState):
             self.unit.status = ops.WaitingStatus("Waiting for pebble.")
             return
         try:
-            _ = self.state  # Ensure the state is valid
+            _state = self.state  # Ensure the state is valid
 
             wazuh.sync_config_repo(
                 container,
@@ -478,6 +479,11 @@ class WazuhServerCharm(CharmBaseWithState):
         except IncompleteStateError as exc:
             logger.error("Charm configuration not ready, %s", exc)
             self.unit.status = ops.WaitingStatus("Charm state is not yet ready")
+        except TransientStateError as exc:
+            logger.warning("Temporary error while fetching charm state, %s", exc)
+            self.unit.status = ops.WaitingStatus(
+                "Waiting for indexer credentials: Juju API unavailable"
+            )
         except InvalidStateError as exc:
             logger.error("Invalid charm configuration, %s", exc)
             raise InvalidStateError from exc
