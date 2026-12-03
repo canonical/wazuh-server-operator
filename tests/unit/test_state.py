@@ -458,16 +458,29 @@ def test_state_invalid_indexer_relation_data():
         helper.get_state(opensearch_data=relation_data)
 
 
-def test_state_indexer_secret_transient_error():
+def test_state_indexer_secret_juju_api_error():
     """
     arrange: given a charm whose get_secret raises a generic ModelError.
     act: when state is initialized through from_charm method.
-    assert: a TransientStateError is raised.
+    assert: an InvalidStateError mentioning the Juju API error is raised.
     """
     helper = UnitTestHelper()
     helper.charm.model.get_secret.side_effect = ops.ModelError("api connection open timed out")
 
-    with pytest.raises(state.TransientStateError):
+    with pytest.raises(state.InvalidStateError, match=r"Juju API error.*api connection open"):
+        helper.get_state()
+
+
+def test_state_indexer_secret_permission_denied():
+    """
+    arrange: given a charm whose get_secret raises a permission denied ModelError.
+    act: when state is initialized through from_charm method.
+    assert: an InvalidStateError mentioning the permission issue is raised.
+    """
+    helper = UnitTestHelper()
+    helper.charm.model.get_secret.side_effect = ops.ModelError("ERROR permission denied")
+
+    with pytest.raises(state.InvalidStateError, match="Permission denied"):
         helper.get_state()
 
 

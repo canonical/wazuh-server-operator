@@ -8,8 +8,8 @@ Each revision is versioned by the date of the revision.
 
 ## 2026-12-03
 
-- Report a waiting status instead of failing the hook when the Juju API is temporarily
-  unavailable while reading the indexer secret.
+- Report a clear error message when the indexer secret cannot be read, distinguishing
+  permission issues from Juju API errors. The hook fails so that Juju retries it.
 
 ## 2026-12-02
 
