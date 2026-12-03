@@ -444,7 +444,8 @@ def found_in_logs(juju: jubilant.Juju, pattern: str, unit_name: str, timeout: fl
     while True:
         try:
             juju.exec(
-                f"{PEBBLE_EXEC} -- grep -F -- {pattern} /var/log/collectors/rsyslog/rsyslog-*.log",
+                f"{PEBBLE_EXEC} -- sh -c "
+                f"'grep -F -- {pattern} /var/log/collectors/rsyslog/rsyslog-*.log'",
                 unit=unit_name,
                 wait=30,
             )
