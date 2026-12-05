@@ -1071,16 +1071,16 @@ wheels = [
 
 [[package]]
 name = "ops"
-version = "3.10.0"
+version = "3.10.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "opentelemetry-api" },
     { name = "pyyaml" },
     { name = "websocket-client" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/5f/00/20efda08eae1900457e841054b5ae663b3ae858c700d0f3493244ccc97ce/ops-3.10.0.tar.gz", hash = "sha256:f7cc8fc426bab5c76b29589c3385936f2d37b8701ab7ae65dd47b0f31fa54364", size = 436231, upload-time = "2026-11-20T05:52:52.8Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/b0/d1/162c2ae983930c3265d5b71b29d1b52bd1e88f71fde1838147ebbf24937e/ops-3.10.1.tar.gz", hash = "sha256:47b115808a07b947c7c371fab5dd2d0f55b173a294c66130a550925e9c36b93b", size = 445577, upload-time = "2026-12-04T04:20:47.169Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/78/b9/4a3abd0f12873f32d15a9202d555a19062877aa96f50ab81eab9070ec8c4/ops-3.10.0-py3-none-any.whl", hash = "sha256:4bc09721235c9ef3a1a4e258e67dc6129e0ed633236dbcfa63fb8470aaaa999c", size = 225157, upload-time = "2026-11-20T05:52:49.375Z" },
+    { url = "https://files.pythonhosted.org/packages/70/2c/4e8502e7c65a2c6e61110026be2baf7bf20eb2ef4c05d84570c357a9e6d2/ops-3.10.1-py3-none-any.whl", hash = "sha256:0897469b92555ca5aae479559e125fe2dea78c2b091e0c05e2341c7875695ac9", size = 229290, upload-time = "2026-12-04T04:20:43.35Z" },
 ]
 
 [package.optional-dependencies]
@@ -1090,21 +1090,21 @@ testing = [
 
 [[package]]
 name = "ops-scenario"
-version = "8.10.0"
+version = "8.10.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "ops" },
     { name = "pyyaml" },
     { name = "typing-extensions" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/a0/e9/eb1ab1fd78ea3d9e42836fe56d1ba8a072fbda201d367c1d8b979e884d95/ops_scenario-8.10.0.tar.gz", hash = "sha256:604a75e975b4975ec0c62002d32caf11ef54f93cd97685e4359643cd3c59bee2", size = 143829, upload-time = "2026-11-20T05:52:53.871Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/2d/f1/a014f1517974cc7b0dc7426b47c72482e50d895e44d5820e5af15733062f/ops_scenario-8.10.1.tar.gz", hash = "sha256:452119432417d88c67e688083912ae7fc2e51c10d65f84bd4b59cb855617b30b", size = 158488, upload-time = "2026-12-04T04:20:48.752Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/b0/45/ef74a975a58eca87160ae239e4d04317ab3cc23fe0559800c74fe5f7a600/ops_scenario-8.10.0-py3-none-any.whl", hash = "sha256:333c21d54fb45654a42d1e2c576db509676f72f9f890db5bf1f576213e43391d", size = 82816, upload-time = "2026-11-20T05:52:50.59Z" },
+    { url = "https://files.pythonhosted.org/packages/52/1b/81311ba843cad2cc8bac54ce672241d600f795749a1edc2742fef9f4d877/ops_scenario-8.10.1-py3-none-any.whl", hash = "sha256:beec45682aaca39fc57b79350e7917ca4049c50c82a34473de58710ece63437e", size = 89395, upload-time = "2026-12-04T04:20:44.645Z" },
 ]
 
 [[package]]
 name = "ops-tracing"
-version = "3.10.0"
+version = "3.10.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "opentelemetry-api" },
@@ -1112,9 +1112,9 @@ dependencies = [
     { name = "ops" },
     { name = "pydantic" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/d5/e2/10f0a92e9206ccfe413769840a09e32e15065efd4d1299715a77e311e8f2/ops_tracing-3.10.0.tar.gz", hash = "sha256:77d9824244c5e585072d1dbbdcf24ba2f2bcda1e6233064a0c935943018c094a", size = 34699, upload-time = "2026-11-20T05:52:54.728Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/e1/c5/0d892911e8127ebc59dab38fd960a3eb413aba9c3d590c4e0a8af444c546/ops_tracing-3.10.1.tar.gz", hash = "sha256:30fec50eeededdc8fdb0b2d9fdc88a0d4e39e43bc46a3dd1f7e909ba7c44744f", size = 34700, upload-time = "2026-12-04T04:20:49.723Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/e3/32/73fb8b836a867ea843d8622bc2682f717d843b117bbd3dca535c6506e100/ops_tracing-3.10.0-py3-none-any.whl", hash = "sha256:4ca35dff0e57b8e7b7c75cbd525a04e4d4d377b621af3d0a06520a20a547453d", size = 33476, upload-time = "2026-11-20T05:52:51.671Z" },
+    { url = "https://files.pythonhosted.org/packages/94/e3/31936a740c5f39deb7f3b68609022a7c448478ec749e2d409e8c5080b2a5/ops_tracing-3.10.1-py3-none-any.whl", hash = "sha256:ef9380b72b771fe7eaaa419d9a414caab93ea5daeb8ef0907aa66543dbacea6c", size = 33477, upload-time = "2026-12-04T04:20:45.919Z" },
 ]
 
 [[package]]
@@ -1855,16 +1855,16 @@ wheels = [
 
 [[package]]
 name = "signxml"
-version = "5.3.1"
+version = "5.4.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "certifi" },
     { name = "cryptography" },
     { name = "lxml" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/0e/db/de98a323bc015c78615150dc3e57068b3eced3c7c73b9c5b50ccefe01719/signxml-5.3.1.tar.gz", hash = "sha256:01ca1d5b7d5829d1622ae3a7ce3d312d3fb28a67297d79c0cfa662fb80a722c8", size = 1718643, upload-time = "2026-11-22T04:00:52.454Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/ef/d7/a475e7a66653875218664885c8ee6c3d0896a9e6ddba8702d392be460667/signxml-5.4.0.tar.gz", hash = "sha256:ea2cd064d6f8b512e7d9420b61f585eae1f411bb5fba4e909c4d67806c3aa704", size = 1741510, upload-time = "2026-12-03T06:21:58.336Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/03/51/ab6ced08a22acc1e01f8458e7a33367e12dfc62e0b371d2a2a4762d85cf0/signxml-5.3.1-py3-none-any.whl", hash = "sha256:c45457cd97b3ce52f7342c6f8f049cebe0b8bba69d8fa84da0e7ef5701c9d14f", size = 67316, upload-time = "2026-11-22T04:00:50.988Z" },
+    { url = "https://files.pythonhosted.org/packages/0b/23/66949ba0250d266e6630a08e9b83e9a48f21cffd56560ccf7189ed46c990/signxml-5.4.0-py3-none-any.whl", hash = "sha256:eca5899fb1cb9ef3abbf606746168b6103f9f945faac34349ecb1fb1b6c10e64", size = 70382, upload-time = "2026-12-03T06:21:56.411Z" },
 ]
 
 [[package]]
@@ -2086,12 +2086,12 @@ requires-dist = [
     { name = "cryptography", specifier = "==50.0.2" },
     { name = "jsonschema", specifier = "==4.26.0" },
     { name = "lxml", specifier = "==6.2.1" },
-    { name = "ops", specifier = "==3.10.0" },
-    { name = "ops-tracing", specifier = "==3.10.0" },
+    { name = "ops", specifier = "==3.10.1" },
+    { name = "ops-tracing", specifier = "==3.10.1" },
     { name = "pydantic", specifier = "==2.14.4" },
     { name = "requests", specifier = "==2.34.2" },
     { name = "rpds-py", specifier = "==0.30.0" },
-    { name = "signxml", specifier = "==5.3.1" },
+    { name = "signxml", specifier = "==5.4.0" },
     { name = "wheel", specifier = "==0.48.0" },
 ]
 
@@ -2131,7 +2131,7 @@ lint = [
 static = [{ name = "bandit", extras = ["toml"] }]
 unit = [
     { name = "coverage", extras = ["toml"] },
-    { name = "ops", extras = ["testing"], specifier = "==3.10.0" },
+    { name = "ops", extras = ["testing"], specifier = "==3.10.1" },
     { name = "pytest" },
 ]
 
