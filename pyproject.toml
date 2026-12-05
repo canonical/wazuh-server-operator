@@ -17,7 +17,7 @@ classifiers = [
 ]
 dependencies = [
   "cosl==1.12.1",
-  "cryptography==50.0.2",
+  "cryptography==51.0.1",
   "jsonschema==4.26.0",
   "lxml==6.2.1",
   "ops==3.10.1",
