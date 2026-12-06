@@ -74,7 +74,7 @@ class ObservedCharm(state.CharmBaseWithState):
         return "host1.example"
 
     @property
-    def state(self) -> state.State | None:
+    def state(self) -> state.State:
         """The charm state."""
         password = secrets.token_hex()
         api_credentials = {
@@ -93,7 +93,6 @@ class ObservedCharm(state.CharmBaseWithState):
             filebeat_password=password,
             filebeat_ca="root_ca",
             wazuh_config=state.WazuhConfig(
-                api_credentials=api_credentials,
                 custom_config_repository=None,
                 custom_config_ssh_key=None,
                 logs_ca_cert="fakeca",

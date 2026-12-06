@@ -26,7 +26,7 @@ class ObservedCharm(ops.CharmBase):
             args: Variable list of positional arguments passed to the parent constructor.
         """
         super().__init__(*args)
-        self.opensearch = opensearch_observer.OpenSearchObserver(self)
+        self.opensearch = opensearch_observer.OpenSearchObserver(self)  # type: ignore[arg-type]
         self.count = 0
 
     def reconcile(self, _: ops.HookEvent) -> None:

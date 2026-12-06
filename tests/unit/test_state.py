@@ -458,6 +458,19 @@ def test_state_invalid_indexer_relation_data():
         helper.get_state(opensearch_data=relation_data)
 
 
+def test_state_indexer_secret_transient_error():
+    """
+    arrange: given a charm whose get_secret raises a generic ModelError.
+    act: when state is initialized through from_charm method.
+    assert: a TransientStateError is raised.
+    """
+    helper = UnitTestHelper()
+    helper.charm.model.get_secret.side_effect = ops.ModelError("api connection open timed out")
+
+    with pytest.raises(state.TransientStateError):
+        helper.get_state()
+
+
 def test_proxyconfig_invalid(monkeypatch: pytest.MonkeyPatch):
     """
     arrange: given a monkeypatched os.environ mapping that contains invalid proxy values.

@@ -24,6 +24,7 @@ from state import (
     InvalidStateError,
     RecoverableStateError,
     State,
+    TransientStateError,
     WazuhConfig,
 )
 
@@ -62,8 +63,28 @@ def test_invalid_state_reaches_blocked_status(state_from_charm_mock, *_):
     container = harness.model.unit.containers.get("wazuh-server")
     assert container
     harness.set_can_connect(container, True)
-    harness.charm.reconcile(None)
+    harness.charm.reconcile(MagicMock())
     assert harness.model.unit.status.name == ops.BlockedStatus().name
+
+
+@patch.object(WazuhServerCharm, "units_fqdns")
+@patch.object(CertificatesObserver, "get_csr")
+@patch.object(State, "from_charm")
+def test_transient_state_reaches_waiting_status(state_from_charm_mock, *_):
+    """
+    arrange: mock State.from_charm so that it raises a TransientStateError.
+    act: instantiate a charm and call reconcile.
+    assert: the charm reaches waiting status without raising.
+    """
+    state_from_charm_mock.side_effect = TransientStateError()
+
+    harness = Harness(WazuhServerCharm)
+    harness.begin()
+    container = harness.model.unit.containers.get("wazuh-server")
+    assert container
+    harness.set_can_connect(container, True)
+    harness.charm.reconcile(MagicMock())
+    assert harness.model.unit.status.name == ops.WaitingStatus().name
 
 
 @patch.object(WazuhServerCharm, "units_fqdns")
@@ -82,7 +103,7 @@ def test_incomplete_state_reaches_waiting_status(state_from_charm_mock, *_):
     container = harness.model.unit.containers.get("wazuh-server")
     assert container
     harness.set_can_connect(container, True)
-    harness.charm.reconcile(None)
+    harness.charm.reconcile(MagicMock())
 
     assert harness.model.unit.status.name == ops.WaitingStatus().name
 
@@ -107,7 +128,7 @@ def test_no_logs_ca_cert_reaches_blocked_status(state_from_charm_mock, *_):
     container = harness.model.unit.containers.get("wazuh-server")
     assert container
     harness.set_can_connect(container, True)
-    harness.charm.reconcile(None)
+    harness.charm.reconcile(MagicMock())
 
     assert harness.model.unit.status.name == ops.BlockedStatus().name
     assert (
@@ -190,7 +211,7 @@ def test_reconcile_reaches_active_status_when_repository_and_password_configured
     assert container
     harness.set_can_connect(container, True)
 
-    harness.charm.reconcile(None)
+    harness.charm.reconcile(MagicMock())
 
     wazuh_sync_certificates_mock.assert_has_calls(
         [
@@ -305,7 +326,7 @@ def test_reconcile_reaches_active_status_when_repository_and_password_not_config
     assert container
     harness.set_can_connect(container, True)
 
-    harness.charm.reconcile(None)
+    harness.charm.reconcile(MagicMock())
 
     wazuh_sync_certificates_mock.assert_has_calls(
         [
@@ -555,7 +576,7 @@ def test_reconcile_reaches_waiting_status_when_cant_connect():
     assert container
     harness.set_can_connect(container, False)
 
-    harness.charm.reconcile(None)
+    harness.charm.reconcile(MagicMock())
 
     assert harness.model.unit.status.name == ops.WaitingStatus().name
 
@@ -576,7 +597,7 @@ def test_reconcile_reaches_error_status_when_no_state(state_from_charm_mock, *_)
     harness.set_can_connect(container, True)
 
     with pytest.raises(InvalidStateError):
-        harness.charm.reconcile(None)
+        harness.charm.reconcile(MagicMock())
 
 
 def test_master_fqdn_is_namespace_qualified():

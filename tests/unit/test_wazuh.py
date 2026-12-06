@@ -137,10 +137,13 @@ def test_sync_ossec_conf_is_stable_after_first_sync(
     ossec_content = Path("tests/unit/resources/ossec.conf").read_text(encoding="utf-8")
     container.push(wazuh.OSSEC_CONF_PATH, ossec_content, make_dirs=True)
     args = (container, ["10.0.0.2:9200"], "10.1.0.2", "wazuh-server/0", secrets.token_hex(32))
-    kwargs = {"enable_vulnerability_detection": enable_vulnerability_detection}
 
-    assert wazuh.sync_ossec_conf(*args, **kwargs)
-    assert not wazuh.sync_ossec_conf(*args, **kwargs)
+    assert wazuh.sync_ossec_conf(
+        *args, enable_vulnerability_detection=enable_vulnerability_detection
+    )
+    assert not wazuh.sync_ossec_conf(
+        *args, enable_vulnerability_detection=enable_vulnerability_detection
+    )
 
 
 def test_sync_ossec_conf_preserves_custom_ingest_localfile(

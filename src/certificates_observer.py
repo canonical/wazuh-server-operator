@@ -5,6 +5,7 @@
 
 import ipaddress
 import logging
+import typing
 
 import charms.tls_certificates_interface.v3.tls_certificates as certificates
 import ops
@@ -17,7 +18,19 @@ RELATION_NAME = "certificates"
 SECRET_LABEL = "certificates-secret"  # nosec
 
 
-def _subject_alternative_names(subject: str) -> dict[str, list[str]]:
+class _SubjectAlternativeNames(typing.TypedDict, total=False):
+    """The subjectAltName arguments of `generate_csr`.
+
+    Attributes:
+        sans_dns: the DNS subject alternative names.
+        sans_ip: the IP subject alternative names.
+    """
+
+    sans_dns: list[str]
+    sans_ip: list[str]
+
+
+def _subject_alternative_names(subject: str) -> _SubjectAlternativeNames:
     """Build the subjectAltName CSR arguments matching a certificate's subject.
 
     Args:
@@ -145,7 +158,7 @@ class CertificatesObserver(Object):
                     **_subject_alternative_names(subject),
                 )
             else:
-                csr = content.get("csr").encode("utf-8")
+                csr = content["csr"].encode("utf-8")
         except ops.SecretNotFoundError:
             logger.debug("Secret for private key not found. One will be generated.")
             csr = certificates.generate_csr(

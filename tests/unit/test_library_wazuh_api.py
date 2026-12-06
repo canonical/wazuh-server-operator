@@ -10,6 +10,7 @@ import ops
 import pytest
 from charms.wazuh_server.v0 import wazuh_api
 from ops.testing import Harness
+from pydantic import AnyHttpUrl
 
 REQUIRER_METADATA = """
 name: wazuh-api-consumer
@@ -89,7 +90,7 @@ def test_wazuh_api_provider_update_relation_data(
     secret_id = provider.charm.app.add_secret(INITIAL_CONTENT).id
     assert secret_id is not None
     data = wazuh_api.WazuhApiRelationData(
-        endpoint=ENDPOINT,
+        endpoint=AnyHttpUrl(ENDPOINT),
         user_credentials_secret=secret_id,
         **INITIAL_CONTENT,
     )
