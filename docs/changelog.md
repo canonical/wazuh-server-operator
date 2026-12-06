@@ -6,6 +6,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 Each revision is versioned by the date of the revision.
 
+## 2026-12-03
+
+- Report a clear error message when the indexer secret cannot be read, distinguishing
+  permission issues from Juju API errors. The hook fails so that Juju retries it.
+
 ## 2026-12-02
 
 - Fix Filebeat replaying already indexed alerts after a pod replacement when the logs volume

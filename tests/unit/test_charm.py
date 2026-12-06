@@ -69,6 +69,27 @@ def test_invalid_state_reaches_blocked_status(state_from_charm_mock, *_):
 @patch.object(WazuhServerCharm, "units_fqdns")
 @patch.object(CertificatesObserver, "get_csr")
 @patch.object(State, "from_charm")
+def test_invalid_state_message_propagates_from_reconcile(state_from_charm_mock, *_):
+    """
+    arrange: mock State.from_charm so that it raises an InvalidStateError with a message.
+    act: instantiate a charm and call reconcile.
+    assert: the InvalidStateError propagates with the original message.
+    """
+    state_from_charm_mock.side_effect = InvalidStateError("Juju API error")
+
+    harness = Harness(WazuhServerCharm)
+    harness.begin()
+    container = harness.model.unit.containers.get("wazuh-server")
+    assert container
+    harness.set_can_connect(container, True)
+
+    with pytest.raises(InvalidStateError, match="Juju API error"):
+        harness.charm.reconcile(None)
+
+
+@patch.object(WazuhServerCharm, "units_fqdns")
+@patch.object(CertificatesObserver, "get_csr")
+@patch.object(State, "from_charm")
 def test_incomplete_state_reaches_waiting_status(state_from_charm_mock, *_):
     """
     arrange: mock State.from_charm so that it raises an IncompleteStateError.

@@ -105,8 +105,13 @@ def _fetch_filebeat_configuration(
     except ops.SecretNotFoundError as exc:
         raise InvalidStateError("Indexer secret content not found") from exc
     except ops.model.ModelError as exc:
+        if "permission denied" in str(exc).lower():
+            raise InvalidStateError(
+                "Permission denied while reading the indexer secret, "
+                f"check the secret is granted to this application: {exc}"
+            ) from exc
         raise InvalidStateError(
-            "Received ops.model.ModelError while requesting Indexer secret content"
+            f"Juju API error while reading the indexer secret, the hook will be retried: {exc}"
         ) from exc
     filebeat_username = user_secret_content.get("username", "")
     filebeat_password = user_secret_content.get("password", "")
