@@ -5,8 +5,8 @@ Wazuh Server unit.
 
 ## Compute
 
-Each unit of the charm runs one Wazuh server instance. Upstream Wazuh recommends the
-following resources per instance:
+Each unit of the charm runs one Wazuh server instance. The Wazuh documentation
+recommends the following resources per instance:
 
 | Resource | Minimum | Recommended |
 |----------|---------|-------------|
@@ -48,7 +48,7 @@ The charm requires three filesystem storage volumes:
 
 | Storage | Mount point | Contents | Guidance |
 |---------|-------------|----------|----------|
-| `logs` | `/var/ossec/logs` | Wazuh alerts and logs. | The size depends on your alert volume and Wazuh's log rotation settings. Upstream estimates 0.1 GB per monitored server, 0.04 GB per monitored workstation, and 0.2 GB per monitored network device for 90 days of alerts. |
+| `logs` | `/var/ossec/logs` | Wazuh alerts and logs. | The size depends on your alert volume and Wazuh's log rotation settings. The Wazuh documentation estimates 0.1 GB per monitored server, 0.04 GB per monitored workstation, and 0.2 GB per monitored network device for 90 days of alerts. |
 | `data` | `/var/log/collectors` | Incoming rsyslog logs, written in hourly files. | Size for the backlog you want to survive while Wazuh is unavailable, for example one day of peak log volume. Files are deleted once Wazuh has read them. When the ingest files use more than 80% of the volume, the oldest files are deleted even if unread. |
 | `filebeat-data` | `/var/lib/filebeat` | Filebeat checkpoints and state. | A 1 GB volume is sufficient in most deployments. |
 
@@ -74,8 +74,8 @@ the `wazuh_server.storage` variable instead.
 The vulnerability detection database is unpacked under `/var/ossec/queue/vd` inside the
 container, not on a charm storage volume. The space is ephemeral, so the database is
 unpacked again when the pod is replaced. If vulnerability detection is enabled, reserve at
-least 20 GB of free disk space per unit on the Kubernetes nodes, as upstream recommends.
-To turn the feature off, set `enable-vulnerability-detection=false`.
+least 20 GB of free disk space per unit on the Kubernetes nodes, as the Wazuh documentation
+recommends. To turn the feature off, set `enable-vulnerability-detection=false`.
 [/note]
 
 ## Software
@@ -95,7 +95,7 @@ detection feed. See [External access](external-access.md). For inbound ports, se
 
 ## More information
 
-For detailed sizing guidance, see the upstream Wazuh requirements for the
+For detailed sizing guidance, see the Wazuh documentation for the
 [Wazuh server](https://documentation.wazuh.com/4.14/installation-guide/wazuh-server/index.html),
 [Wazuh indexer](https://documentation.wazuh.com/4.14/installation-guide/wazuh-indexer/index.html),
 [Wazuh dashboard](https://documentation.wazuh.com/4.14/installation-guide/wazuh-dashboard/index.html),
