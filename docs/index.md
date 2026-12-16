@@ -17,7 +17,7 @@ TLS and integrates with the Wazuh Indexer, the Wazuh Dashboard, and OpenCTI.
 |                  |                                                                                                                                                                                                                                                                   |
 |------------------|-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
 | **Get started**  | [Deploy the Wazuh Server charm](tutorial/getting-started.md)                                                                                                                                                                                                      |
-| **Deployment**   | [Customize configurations](how-to/configure.md) \| [Deploy to production](how-to/deploy-to-production.md) \| [Test your deployment](how-to/test-your-deployment.md) \| [Redeploy](how-to/redeploy.md)                                                                                                                 |
+| **Deployment**   | [Customize configurations](how-to/configure.md) \| [Deploy to production](how-to/deploy-to-production.md) \| [Resource requirements](reference/resource-requirements.md) \| [Test your deployment](how-to/test-your-deployment.md) \| [Redeploy](how-to/redeploy.md)                                                                                                                 |
 | **Operations**   | [Actions](reference/actions.md) \| [Configurations](reference/configurations.md) \| [Metrics](reference/metrics.md) \| [Integrate with COS](how-to/integrate-with-cos.md) \| [Back up and restore](how-to/backup-restore.md) \| [Upgrade](how-to/upgrade.md) |
 | **Data sources** | [Collect remote logs](how-to/collect-logs.md) \| [Integrate with OpenCTI](how-to/integrate-with-opencti.md)                                                                                                                                                        |
 | **Design**       | [Architecture overview](explanation/architecture-overview.md) \| [Charm architecture](reference/charm-architecture.md) \| [Relation endpoints](reference/integrations.md) \| [External access](reference/external-access.md) \| [Security](explanation/security.md) |
@@ -31,8 +31,8 @@ This documentation uses the [Diátaxis documentation structure](https://diataxis
   integrating it with the Wazuh Indexer, the Wazuh Dashboard, and the other charms it depends on.
 - The [How-to guides](how-to) cover practical tasks such as deploying to production, collecting
   remote logs, integrating with other charms, upgrading, and contributing to the charm.
-- [Reference](reference) provides technical details on actions, configurations, relation
-  endpoints, and the charm architecture.
+- [Reference](reference) provides technical details on resource requirements, actions,
+  configurations, relation endpoints, and the charm architecture.
 - [Explanation](explanation) includes context on the overall Wazuh architecture and on security.
 
 ## Contributing to this documentation
@@ -76,6 +76,7 @@ Thinking about using the Wazuh Server Operator for your next project? [Get in to
   1. [External access](reference/external-access.md)
   1. [Integrations](reference/integrations.md)
   1. [Metrics](reference/metrics.md)
+  1. [Resource requirements](reference/resource-requirements.md)
 1. [Explanation](explanation)
   1. [Architecture overview](explanation/architecture-overview.md)
   1. [Security](explanation/security.md)
