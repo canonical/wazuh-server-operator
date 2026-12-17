@@ -1,7 +1,7 @@
 # Resource requirements
 
-This page lists the CPU, memory, storage, software, and network requirements for each
-Wazuh Server unit.
+This page lists the CPU, memory, storage, software, and network requirements for running
+the Wazuh Server charm on Kubernetes.
 
 ## Compute
 
@@ -78,7 +78,7 @@ least 20 GB of free disk space per unit on the Kubernetes nodes, as the Wazuh do
 recommends. To turn the feature off, set `enable-vulnerability-detection=false`.
 [/note]
 
-## Software
+## Software and supported architecture
 
 - Juju 3.1 or later, bootstrapped on a Kubernetes cloud.
 - A Kubernetes cluster supported by Juju, with a default storage class that can provision
