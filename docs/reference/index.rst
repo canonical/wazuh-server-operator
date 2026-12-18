@@ -1,5 +1,5 @@
 .. meta::
-   :description: Technical reference documentation for the Wazuh Server charm, including actions, configurations, and architecture.
+   :description: Technical reference documentation for the Wazuh Server charm, including resource requirements, actions, configurations, and architecture.
 
 .. _reference_index:
 
@@ -7,6 +7,16 @@ Reference
 =========
 
 This section contains technical details and information about the Wazuh Server charm.
+
+Sizing
+------
+
+The following page describes the resources required to run the charm.
+
+.. toctree::
+    :maxdepth: 1
+
+    Resource requirements <resource-requirements>
 
 Configuration and operations
 ----------------------------
