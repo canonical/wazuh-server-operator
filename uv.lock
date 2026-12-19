@@ -1980,16 +1980,16 @@ wheels = [
 
 [[package]]
 name = "signxml"
-version = "5.4.1"
+version = "5.5.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "certifi" },
     { name = "cryptography" },
     { name = "lxml" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/60/90/972650676976e2a7a257324dea3064b8dc894d9fccf9956c0a6e5dbabf0c/signxml-5.4.1.tar.gz", hash = "sha256:81c0847d6d3b874be8e6e371f6be8e099cd4f86cc8ca8ac875df09ecb9eb7d17", size = 1741924, upload-time = "2026-12-18T02:04:59.173Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/cf/30/521885173f97656ba54e7b02c3a52c518312659d6ea8b14c13a1f9d684f5/signxml-5.5.0.tar.gz", hash = "sha256:610542002e158d02e00bf9a5a00fa3c643fe8ed5903b88adf0f2c651487f5108", size = 1766129, upload-time = "2026-12-19T04:52:36.76Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/de/d5/ac836fe9e1a35e70817c521c9e088ffabb704073ced27f036b4d89460750/signxml-5.4.1-py3-none-any.whl", hash = "sha256:09d8bb70e17b7aeb2010e7fa82249644eea10e61a49f33d34b01a9e2a1374d19", size = 70513, upload-time = "2026-12-18T02:04:57.601Z" },
+    { url = "https://files.pythonhosted.org/packages/ac/f0/6104fb34dfd209685a25d5ee8406037bdc39a7083daac4bd24e8e616867d/signxml-5.5.0-py3-none-any.whl", hash = "sha256:b3edbd1d3360f0221c4cf6a58ea28dd39d5a31ce5088a05d61469617a967f52b", size = 73370, upload-time = "2026-12-19T04:52:35.022Z" },
 ]
 
 [[package]]
@@ -2216,7 +2216,7 @@ requires-dist = [
     { name = "pydantic", specifier = "==2.14.4" },
     { name = "requests", specifier = "==2.34.2" },
     { name = "rpds-py", specifier = "==0.30.0" },
-    { name = "signxml", specifier = "==5.4.1" },
+    { name = "signxml", specifier = "==5.5.0" },
     { name = "wheel", specifier = "==0.48.0" },
 ]
 
